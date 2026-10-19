@@ -1,99 +1,141 @@
-# Deploy ke Vercel (satu project: frontend + backend)
+# Deploy ke Vercel (services mode: frontend + backend)
 
-Struktur deploy: frontend Vite disajikan sebagai aset statis, backend Express
-berjalan sebagai **satu serverless function** (`api/index.js`), dan semua
-permintaan `/api/*` diarahkan ke sana oleh `vercel.json`. Karena satu domain,
-cookie sesi Better Auth tetap *same-origin* sehingga login aman.
+Satu project Vercel, banyak service, satu domain:
 
 ```text
 <root>/
-├── api/index.js        <- entry serverless (membungkus backend/src/app.js)
-├── vercel.json         <- rewrites + konfigurasi function
-├── package.json        <- dependency untuk function + prisma generate
-├── backend/            <- kode Express (dipakai apa adanya)
-└── frontend/           <- React + Vite (di-build ke frontend/dist)
+├── vercel.json         <- definisi services + routing publik
+├── backend/            <- service "backend" (Express)
+│   ├── index.js        <- entry yang dipakai Vercel (default export = app Express)
+│   └── src/            <- kode aplikasi (dipakai apa adanya, juga untuk lokal)
+├── frontend/           <- service "frontend" (Vite, disajikan statis)
+└── services/
+    └── message-classifier/   <- OPSIONAL, belum dijadikan service
 ```
+
+Routing publik (top-level rewrites, dari paling spesifik):
+
+| Path | Diarahkan ke |
+|---|---|
+| `/api/(.*)` | service `backend` |
+| `/(.*)` | service `frontend` |
+
+Karena satu domain, cookie sesi Better Auth tetap **same-origin** sehingga login
+aman, dan frontend tidak perlu tahu URL backend (`VITE_API_URL` dibiarkan kosong
+sehingga memakai `/api`).
+
+---
+
+## Mengapa tidak ada binding
+
+Binding dipakai bila **satu service memanggil service lain dari sisi server**.
+Pada proyek ini hal itu tidak terjadi:
+
+- **frontend** hanya aset statis. Ia memanggil `/api/*` dari **browser**
+  pengguna, bukan dari kode server, jadi tidak butuh binding.
+- **backend** tidak pernah memanggil frontend.
+
+Satu-satunya kandidat binding adalah **backend → layanan klasifikasi Python**
+(`services/message-classifier`). Service itu belum dijadikan service Vercel, dan
+di Vercel `AI_SERVICE_URL` sengaja dikosongkan karena bot WhatsApp kini memakai
+aturan kata kunci (`WA_REPLY_MODE=rules`). Lihat bagian "Menambahkan classifier".
 
 ---
 
 ## 1. Prasyarat
 
-- Database PostgreSQL yang bisa diakses publik. **Gunakan URL pooled**
-  (mis. Prisma Postgres `pooled.db.prisma.io`) karena serverless membuka banyak
-  koneksi singkat.
-- Kode sudah di-push ke GitHub/GitLab.
+- PostgreSQL yang dapat diakses publik, **URL pooled** (serverless membuka banyak
+  koneksi singkat).
+- Kode sudah di-push ke Git.
 
-## 2. Siapkan database
-
-Jalankan sekali dari komputer Anda (bukan dari Vercel, karena build tidak boleh
-mengubah skema):
+## 2. Siapkan database (sekali, dari komputer Anda)
 
 ```bash
 cd backend
 npm install
-npm run db:push     # menyesuaikan skema
-npm run db:seed     # opsional: akun awal + data contoh
+npm run db:push
+npm run db:seed     # opsional
 ```
 
-## 3. Import project di Vercel
+## 3. Import di Vercel
 
 1. Vercel → **New Project** → pilih repository.
-2. **Root Directory**: biarkan di akar repo (`./`).
-3. **Framework Preset**: `Other`. Build & output sudah diatur `vercel.json`.
-4. Tambahkan **Environment Variables** (Production):
+2. **Root Directory**: akar repo (`./`).
+3. Konfigurasi diambil dari `vercel.json` (jangan isi Build/Output Command).
+4. Environment Variables (project-level, dipakai kedua service):
 
 | Variabel | Nilai |
 |---|---|
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | URL pooled PostgreSQL |
 | `BETTER_AUTH_SECRET` | string acak ≥32 karakter |
-| `BETTER_AUTH_URL` | `https://<nama-app>.vercel.app` |
-| `CLIENT_ORIGIN` | `https://<nama-app>.vercel.app` |
-| `OPENROUTER_API_KEY` | kunci OpenRouter (untuk chatbot dashboard/publik) |
+| `BETTER_AUTH_URL` | `https://<domain>.vercel.app` |
+| `CLIENT_ORIGIN` | `https://<domain>.vercel.app` |
+| `OPENROUTER_API_KEY` | kunci OpenRouter (chatbot dashboard & publik) |
 | `OPENROUTER_MODEL` | mis. `openrouter/auto` |
 | `FONNTE_TOKEN` | token device Fonnte |
 | `WA_BOT_ENABLED` | `true` |
-| `WA_REPLY_MODE` | `rules` |
-| `WA_WEBHOOK_SECRET` | rahasia webhook Anda |
+| `WA_REPLY_MODE` | `rules` (tanpa LLM, cepat) |
+| `WA_WEBHOOK_SECRET` | rahasia webhook |
 | `WA_DEVICE` | nomor device, mis. `081586139832` |
-| `AI_SERVICE_URL` | **kosongkan** (lihat Batasan) |
-| `MAX_PROOF_SIZE_BYTES` | `4194304` (4 MB, di bawah batas platform 4,5 MB) |
+| `AI_SERVICE_URL` | **kosongkan** |
+| `MAX_PROOF_SIZE_BYTES` | `4194304` (4 MB) |
 | `SEED_DEMO_DATA` | `false` |
 
 5. **Deploy**.
 
 ## 4. Setelah deploy
 
-1. Catat domain final (mis. `https://depot-tirta.vercel.app`).
-2. Pastikan `BETTER_AUTH_URL` dan `CLIENT_ORIGIN` sama dengan domain itu, lalu
-   **redeploy** bila baru diubah.
-3. Uji: `https://<domain>/api/health` harus mengembalikan JSON.
-4. Perbarui **Webhook** di Fonnte menjadi:
-   ```text
-   https://<domain>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
-   ```
-   dan pastikan **Auto read = ON**.
-5. Login dashboard dengan akun hasil seed.
+1. Samakan `BETTER_AUTH_URL` dan `CLIENT_ORIGIN` dengan domain final, lalu redeploy.
+2. `https://<domain>/api/health` harus mengembalikan JSON.
+3. Perbarui Webhook Fonnte:
+   `https://<domain>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>` (Auto read = ON).
+4. Uji login dashboard dan satu pesan WhatsApp.
 
 ---
 
-## Batasan yang harus diketahui
+## Batasan
 
 | Batasan | Dampak | Solusi |
 |---|---|---|
-| Filesystem serverless read-only (hanya `/tmp`, sementara) | **Bukti pembayaran & lampiran WhatsApp TIDAK bertahan** antar-request/deploy. Unggah & pratinjau tetap bekerja selama instance yang sama masih hidup | Pindahkan ke object storage: Vercel Blob, S3, atau Supabase Storage |
-| Batas body request Vercel 4,5 MB | Sudah ditangani: batas unggah otomatis diturunkan ke 4 MB di serverless | — |
-| Layanan klasifikasi FastAPI tidak bisa jalan di Vercel | `AI_SERVICE_URL` dikosongkan; bot WhatsApp tetap berfungsi karena maksud pesan dikenali dengan aturan kata kunci | Jalankan classifier di layanan terpisah, lalu isi `AI_SERVICE_URL` |
-| Cold start | Permintaan pertama setelah idle terasa lambat | Normal pada serverless |
-| Rate limiter in-memory | Batas dihitung per-instance, bukan global | Untuk produksi: gunakan store bersama (Redis) |
-| Durasi function maksimum | Diatur `maxDuration: 60` detik di `vercel.json` (sesuaikan dengan paket Vercel Anda) | — |
+| Filesystem serverless hanya `/tmp` (sementara) | **Bukti pembayaran & lampiran WhatsApp tidak bertahan** antar-request/deploy. Unggah & pratinjau tetap jalan pada instance yang sama | Object storage: Vercel Blob / S3 / Supabase Storage |
+| Batas body request 4,5 MB | Sudah ditangani: unggahan otomatis dibatasi 4 MB di serverless | — |
+| Python/scikit-learn tidak cocok untuk serverless (cold start besar, model tidak ikut ter-commit) | Layanan klasifikasi tidak aktif; maksud pesan dikenali dengan aturan kata kunci | Lihat bagian berikut |
+| Cold start | Permintaan pertama setelah idle lambat | Normal |
+| Rate limiter in-memory | Per-instance, bukan global | Redis untuk produksi |
+
+## Menambahkan classifier sebagai service ketiga (opsional)
+
+Bisa dilakukan bila ingin model ML aktif di produksi:
+
+```json
+"services": {
+  "backend": {
+    "root": "backend",
+    "framework": "express",
+    "bindings": [
+      { "type": "service", "service": "classifier", "format": "url", "env": "AI_SERVICE_URL" }
+    ]
+  },
+  "frontend": { "root": "frontend", "framework": "vite" },
+  "classifier": {
+    "root": "services/message-classifier",
+    "entrypoint": "app.main:app",
+    "buildCommand": "pip install -r requirements.txt && python -m src.train"
+  }
+}
+```
+
+Catatan: `models/*.joblib` di-ignore git, jadi model harus dilatih saat build
+(perintah di atas) atau artefaknya di-commit. Tanpa binding, backend memakai
+aturan kata kunci — bot tetap berfungsi.
 
 ## Troubleshooting
 
 | Gejala | Kemungkinan penyebab |
 |---|---|
-| Halaman 404 saat refresh di `/dashboard` | Rewrite SPA belum aktif — pastikan `vercel.json` terpakai (Root Directory di akar repo) |
-| `500` pada semua `/api/*` | Dependency belum terpasang di root, atau `prisma generate` gagal (lihat build log) |
-| Login berhasil di lokal, gagal di Vercel | `BETTER_AUTH_URL`/`CLIENT_ORIGIN` belum sama dengan domain Vercel |
-| Webhook Fonnte 404 | `WA_WEBHOOK_SECRET` belum diisi di Vercel, atau URL salah |
-| Bukti pembayaran hilang setelah beberapa saat/di-deploy ulang | Batasan filesystem serverless — perlu object storage |
+| Build sukses tapi `/api/*` 500 | `prisma generate` gagal (postinstall di `backend/package.json`) — cek build log |
+| `/api/*` 404 | Routing ke service `backend` salah, atau `backend/index.js` tidak terdeteksi |
+| Refresh di `/dashboard` 404 | Frontend SPA perlu fallback ke `index.html` — laporkan bila terjadi |
+| Login gagal hanya di Vercel | `BETTER_AUTH_URL`/`CLIENT_ORIGIN` belum sama dengan domain Vercel |
+| Webhook Fonnte 404 | `WA_WEBHOOK_SECRET` belum diisi, atau URL salah |

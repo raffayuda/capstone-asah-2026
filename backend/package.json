@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "postinstall": "prisma generate",
     "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
