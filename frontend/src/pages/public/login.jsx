@@ -58,9 +58,9 @@ export function Login() {
   }
 
   return (
-    <div className="grid min-h-[100dvh] bg-canvas lg:grid-cols-[1.05fr_1fr]">
+    <div className="grid bg-canvas lg:min-h-[100dvh] lg:grid-cols-[1.05fr_1fr]">
       {/* Panel identitas depot */}
-      <aside className="relative flex flex-col justify-between gap-8 overflow-hidden bg-brand-900 px-6 py-7 text-white sm:px-10 lg:py-12">
+      <aside className="relative flex flex-col gap-5 overflow-hidden bg-brand-900 px-4 py-5 text-white sm:px-8 sm:py-7 lg:justify-between lg:gap-10 lg:px-10 lg:py-12">
         <span
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-80"
@@ -80,18 +80,17 @@ export function Login() {
           </Link>
         </div>
 
-        <div className="relative space-y-4">
-          <span className="flex size-12 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/20">
-            <Droplets className="size-6" aria-hidden="true" />
+        <div className="relative flex items-center gap-3 lg:block lg:space-y-4">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 ring-1 ring-white/20 lg:size-12">
+            <Droplets className="size-5 lg:size-6" aria-hidden="true" />
           </span>
 
-          <h1 className="font-editorial text-3xl leading-tight tracking-tight sm:text-4xl">
-            Depot Air Minum
-            <br />
+          <h1 className="font-editorial text-xl leading-tight tracking-tight sm:text-3xl lg:text-4xl">
+            Depot Air Minum <br className="hidden lg:block" />
             Tirta Mandiri
           </h1>
 
-          <p className="hidden max-w-sm text-sm leading-6 text-white/75 sm:block">
+          <p className="hidden max-w-sm text-sm leading-6 text-white/75 lg:block">
             Panel internal untuk mencatat transaksi, memeriksa bukti pembayaran, dan
             memantau pemasukan depot.
           </p>
@@ -103,7 +102,7 @@ export function Login() {
       </aside>
 
       {/* Formulir masuk */}
-      <main className="flex items-center justify-center px-5 py-10 sm:px-10">
+      <main className="flex items-center justify-center px-4 py-8 sm:px-10 sm:py-10">
         <div className="w-full max-w-sm">
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
             Masuk ke panel depot
@@ -112,7 +111,7 @@ export function Login() {
             Gunakan akun internal yang dibuat oleh pemilik depot.
           </p>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-5" noValidate>
+          <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-5" noValidate>
             {submitError && (
               <Alert variant="destructive" role="alert">
                 <AlertDescription>{submitError}</AlertDescription>
