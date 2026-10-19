@@ -5,6 +5,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 
 import { api, endpoints } from '@/lib/api'
 import { useApiResource } from '@/hooks/useApiResource'
+import { PublicChatWidget } from '@/components/public-chat-widget'
 
 const navItems = [
   { to: '/', label: 'Beranda' },
@@ -186,6 +187,8 @@ export function PublicLayout() {
           </p>
         </div>
       </footer>
+
+      <PublicChatWidget />
     </div>
     </MotionConfig>
   )
