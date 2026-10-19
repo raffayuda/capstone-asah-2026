@@ -20,6 +20,27 @@ Routing publik (top-level rewrites, dari paling spesifik):
 | `/api/(.*)` | service `backend` |
 | `/(.*)` | service `frontend` |
 
+**Penting — SPA fallback ada di dalam service `frontend`.** Dokumentasi Vercel:
+*"Routing into a service is final. If no route matches inside the service, Vercel
+does not fall back to your other top-level rewrites."* Jadi begitu permintaan
+masuk ke service `frontend`, service itulah yang mengatur sisanya. Karena
+frontend adalah static host, `/login` atau `/dashboard` (rute sisi klien) akan
+404 kecuali ada fallback ke `index.html`:
+
+```json
+"frontend": {
+  "root": "frontend",
+  "framework": "vite",
+  "routes": [
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/index.html" }
+  ]
+}
+```
+
+`handle: filesystem` membuat aset nyata (`/assets/*.js`, `/assets/*.css`) tetap
+disajikan apa adanya; sisanya diarahkan ke `index.html` agar React Router bekerja.
+
 Karena satu domain, cookie sesi Better Auth tetap **same-origin** sehingga login
 aman, dan frontend tidak perlu tahu URL backend (`VITE_API_URL` dibiarkan kosong
 sehingga memakai `/api`).
@@ -136,6 +157,6 @@ aturan kata kunci — bot tetap berfungsi.
 |---|---|
 | Build sukses tapi `/api/*` 500 | `prisma generate` gagal (postinstall di `backend/package.json`) — cek build log |
 | `/api/*` 404 | Routing ke service `backend` salah, atau `backend/index.js` tidak terdeteksi |
-| Refresh di `/dashboard` 404 | Frontend SPA perlu fallback ke `index.html` — laporkan bila terjadi |
+| Refresh di `/dashboard` atau `/login` 404 | SPA fallback belum aktif. Pastikan `routes` ada **di dalam service `frontend`** (bukan di top-level) |
 | Login gagal hanya di Vercel | `BETTER_AUTH_URL`/`CLIENT_ORIGIN` belum sama dengan domain Vercel |
 | Webhook Fonnte 404 | `WA_WEBHOOK_SECRET` belum diisi, atau URL salah |
