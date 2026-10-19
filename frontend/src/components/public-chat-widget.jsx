@@ -71,11 +71,12 @@ export function PublicChatWidget() {
           </span>
         </div>
 
-        <div className="h-[26rem] max-h-[calc(100vh-14rem)] p-4">
+        <div className="h-[30rem] max-h-[calc(100dvh-13rem)] p-4">
           <ChatPanel
             endpoint={endpoints.publicAiChat}
             emptyHint="Tanya harga, jam operasional, atau layanan depot di sini."
-            className="h-full"
+            compact
+            className="h-full min-h-0"
           />
         </div>
       </div>

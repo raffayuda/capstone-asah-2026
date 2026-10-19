@@ -74,6 +74,7 @@ export function ChatPanel({
   showMeta = false,
   emptyHint = 'Mulai percakapan dengan menulis pertanyaan tentang depot.',
   className,
+  compact = false,
 }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
@@ -147,10 +148,20 @@ export function ChatPanel({
         role="log"
         aria-live="polite"
         aria-label="Percakapan asisten depot"
-        className="flex min-h-72 flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/60 p-4"
+        className={cn(
+          'flex flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/60 p-4',
+          // `min-h-0` penting agar area ini boleh menyusut di dalam panel pendek
+          // (widget melayang); tanpa itu input bisa terdorong keluar panel.
+          compact ? 'min-h-0' : 'min-h-72',
+        )}
       >
         {messages.length === 0 && !sending && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
+          <div
+            className={cn(
+              'flex flex-1 flex-col items-center justify-center gap-2 text-center',
+              compact ? 'py-4' : 'py-8',
+            )}
+          >
             <span className="flex size-11 items-center justify-center rounded-full bg-white text-slate-400 shadow-xs">
               <Bot className="size-5" aria-hidden="true" />
             </span>
@@ -210,10 +221,12 @@ export function ChatPanel({
         </Button>
       </form>
 
-      <p className="text-xs text-slate-400">
-        Jawaban diambil dari informasi resmi depot. Unggahan bukti pembayaran dan data
-        transaksi tidak pernah dikirim ke layanan AI.
-      </p>
+      {!compact && (
+        <p className="text-xs text-slate-400">
+          Jawaban diambil dari informasi resmi depot. Unggahan bukti pembayaran dan data
+          transaksi tidak pernah dikirim ke layanan AI.
+        </p>
+      )}
     </div>
   )
 }
