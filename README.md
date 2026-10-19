@@ -85,6 +85,7 @@ diklasifikasikan dahulu sebelum dikirim ke model generatif.
 - Instalasi dan konfigurasi: `backend/README.md`
 - Kontrak API: `docs/API.md`
 - Menyambungkan WhatsApp (Fonnte): `docs/WHATSAPP-SETUP.md`
+- Deploy ke Vercel: `docs/DEPLOY-VERCEL.md`
 
 ## Asumsi yang Perlu Dikonfirmasi
 

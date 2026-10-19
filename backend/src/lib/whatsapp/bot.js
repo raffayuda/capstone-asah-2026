@@ -8,6 +8,7 @@ import { respondToMessage } from '../ai/chat.js'
 import { loadKnowledgeBase } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
 import { prisma } from '../prisma.js'
+import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
 import { resolveIntent } from './intent.js'
@@ -30,8 +31,7 @@ import { buildRuleBasedReply } from './reply.js'
  * - Kegagalan AI/Fonnte tidak boleh membuat webhook gagal; pesan tetap dicatat.
  */
 
-const mediaRoot = path.resolve(process.cwd(), env.WA_MEDIA_DIR)
-fs.mkdirSync(mediaRoot, { recursive: true })
+const mediaRoot = resolveStorageDir(env.WA_MEDIA_DIR)
 
 const FALLBACK_REPLY =
   'Terima kasih, pesan Anda sudah kami terima. Petugas depot akan segera membalas.'

@@ -1,14 +1,13 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import path from 'node:path'
 
 import multer from 'multer'
 
 import { env } from '../config/env.js'
 import { ApiError } from './errors.js'
+import { effectiveUploadLimit, resolveStorageDir } from './storage-path.js'
 
-const storageRoot = path.resolve(process.cwd(), env.PROOF_STORAGE_DIR)
-fs.mkdirSync(storageRoot, { recursive: true })
+const storageRoot = resolveStorageDir(env.PROOF_STORAGE_DIR)
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
@@ -31,10 +30,12 @@ function fileFilter(req, file, cb) {
   cb(null, true)
 }
 
+export const maxProofSizeBytes = effectiveUploadLimit(env.MAX_PROOF_SIZE_BYTES)
+
 export const uploadProof = multer({
   storage,
   fileFilter,
-  limits: { fileSize: env.MAX_PROOF_SIZE_BYTES, files: 1 },
+  limits: { fileSize: maxProofSizeBytes, files: 1 },
 }).single('proof')
 
 export function proofAbsolutePath(storageKey) {
