@@ -1,0 +1,285 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  username      String    @unique
+  role          String    @default("STAFF")
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions      Session[]
+  accounts      Account[]
+  transactions  Transaction[]        @relation("CashierTransactions")
+  cancelled     Transaction[]        @relation("CancellerTransactions")
+  proofs        PaymentProof[]        @relation("UploadedProofs")
+  verifiedProof PaymentProof[]       @relation("VerifiedProofs")
+  auditLogs     AuditLog[]
+  createdOrders Order[]              @relation("CreatedOrders")
+  confirmedOrders Order[]            @relation("ConfirmedOrders")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  price       Int
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items      TransactionItem[]
+  orderItems OrderItem[]
+}
+
+model Transaction {
+  id                String    @id @default(cuid())
+  transactionNumber String    @unique
+  transactionAt     DateTime  @default(now())
+  cashierId         String
+  paymentMethod     String
+  status            String    @default("SELESAI")
+  totalAmount       Int
+  notes             String?
+  cancelledAt       DateTime?
+  cancelledById     String?
+  cancelReason      String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  cashier     User            @relation("CashierTransactions", fields: [cashierId], references: [id])
+  cancelledBy User?           @relation("CancellerTransactions", fields: [cancelledById], references: [id])
+  items       TransactionItem[]
+  proof       PaymentProof?
+  order       Order?
+
+  @@index([transactionAt])
+  @@index([cashierId])
+  @@index([status])
+}
+
+model TransactionItem {
+  id                 String  @id @default(cuid())
+  transactionId      String
+  productId          String?
+  productNameSnapshot String
+  unitPriceSnapshot  Int
+  quantity           Int
+  subtotal           Int
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  product     Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([transactionId])
+}
+
+model PaymentProof {
+  id                 String    @id @default(cuid())
+  transactionId      String    @unique
+  storageKey         String
+  originalFileName   String
+  mimeType           String
+  fileSize           Int
+  uploadedById       String
+  uploadedAt         DateTime  @default(now())
+  verificationStatus String    @default("UNVERIFIED")
+  verifiedAt         DateTime?
+  verifiedById       String?
+  verificationNote   String?
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  uploadedBy  User        @relation("UploadedProofs", fields: [uploadedById], references: [id])
+  verifiedBy  User?       @relation("VerifiedProofs", fields: [verifiedById], references: [id])
+
+  @@index([verificationStatus])
+}
+
+model DepotProfile {
+  id                   String   @id @default("depot")
+  name                 String
+  tagline              String?
+  description          String?
+  address              String?
+  phone                String?
+  whatsapp             String?
+  email                String?
+  instagram            String?
+  openingHours         Json?
+  isPublishedOnWebsite Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+  updatedById          String?
+}
+
+model Faq {
+  id          String   @id @default(cuid())
+  question    String
+  answer      String
+  isPublished Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished])
+}
+
+/// Pengaturan model generatif (OpenRouter) yang dapat diubah owner dari
+/// dashboard tanpa mengubah kode atau restart server. Baris tunggal id = "ai".
+/// Kunci API TIDAK disimpan di sini; hanya model dan parameter generasi.
+model AiSetting {
+  id           String   @id @default("ai")
+  model        String?
+  temperature  Float?
+  maxTokens    Int?
+  systemPrompt String?
+  updatedAt    DateTime @updatedAt
+  updatedById  String?
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+/// Pesanan yang masuk dari WhatsApp (atau dibuat manual staff).
+/// Dibuat sebagai DRAFT (status BARU) dan hanya menjadi Transaksi setelah
+/// staff/owner mengonfirmasi lewat dashboard. Chat tidak pernah langsung
+/// membuat transaksi keuangan.
+model Order {
+  id            String   @id @default(cuid())
+  orderNumber   String   @unique
+  source        String   @default("WHATSAPP")
+  status        String   @default("BARU")
+  customerName  String?
+  customerPhone String
+  address       String?
+  notes         String?
+  paymentMethod String?
+  totalAmount   Int?
+  confirmedAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  createdById            String?
+  confirmedById          String?
+  convertedTransactionId String? @unique
+
+  createdBy            User?        @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: SetNull)
+  confirmedBy          User?        @relation("ConfirmedOrders", fields: [confirmedById], references: [id], onDelete: SetNull)
+  convertedTransaction Transaction? @relation(fields: [convertedTransactionId], references: [id], onDelete: SetNull)
+  items                OrderItem[]
+  messages             WhatsappMessage[]
+
+  @@index([status])
+  @@index([customerPhone])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id                  String @id @default(cuid())
+  orderId             String
+  productId           String?
+  productNameSnapshot String
+  unitPriceSnapshot   Int?
+  quantity            Int
+  subtotal            Int?
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+/// Riwayat pesan WhatsApp masuk dan keluar. Media (mis. foto bukti transfer)
+/// disalin ke penyimpanan privat milik server karena URL Fonnte hanya sementara.
+model WhatsappMessage {
+  id                       String   @id @default(cuid())
+  direction                String
+  device                   String?
+  sender                   String
+  contactName              String?
+  body                     String?
+  inboxId                  String?
+  dedupeKey                String?  @unique
+  mediaUrl                 String?
+  mediaStorageKey          String?
+  mediaMimeType            String?
+  mediaSize                Int?
+  classificationLabel      String?
+  classificationConfidence Float?
+  orderId                  String?
+  createdAt                DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([sender])
+  @@index([createdAt])
+  @@index([direction])
+}

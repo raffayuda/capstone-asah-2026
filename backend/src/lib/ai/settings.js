@@ -1,0 +1,88 @@
+import { env } from '../../config/env.js'
+import { prisma } from '../prisma.js'
+
+/**
+ * Pengaturan model generatif.
+ *
+ * Sumber nilai, berurutan dari prioritas tertinggi:
+ *   1. Baris `AiSetting` (diubah owner dari dashboard, langsung berlaku).
+ *   2. Environment variable `OPENROUTER_*`.
+ *   3. Default aman.
+ *
+ * Kunci API TIDAK pernah disimpan di database; hanya dibaca dari environment.
+ */
+
+export const DEFAULT_SYSTEM_PROMPT = [
+  'Kamu adalah asisten informasi Depot Air Minum Tirta Mandiri yang menjawab dalam bahasa Indonesia.',
+  'Jawab HANYA berdasarkan informasi pada bagian KONTEKS di bawah.',
+  'Jangan mengarang harga, alamat, jam operasional, ketersediaan, atau janji layanan.',
+  'Jika informasi tidak ada di KONTEKS, katakan dengan jujur bahwa kamu belum punya informasinya dan arahkan pelanggan menghubungi petugas depot.',
+  'Kamu tidak dapat membuat pesanan, mengonfirmasi pembayaran, atau mengubah data depot.',
+  'Jawab singkat, jelas, dan ramah. Gunakan format rupiah untuk harga.',
+].join(' ')
+
+export function isAiEnabled() {
+  return Boolean(env.OPENROUTER_API_KEY?.trim())
+}
+
+function pick(databaseValue, envValue, fallback) {
+  if (databaseValue !== undefined && databaseValue !== null && databaseValue !== '') {
+    return { value: databaseValue, source: 'database' }
+  }
+  if (envValue !== undefined && envValue !== null && envValue !== '') {
+    return { value: envValue, source: 'env' }
+  }
+  return { value: fallback, source: 'default' }
+}
+
+export function getEnvDefaults() {
+  return {
+    model: env.OPENROUTER_MODEL,
+    temperature: env.OPENROUTER_TEMPERATURE,
+    maxTokens: env.OPENROUTER_MAX_TOKENS,
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+  }
+}
+
+export async function getAiSettings() {
+  const row = await prisma.aiSetting.findUnique({ where: { id: 'ai' } })
+
+  const model = pick(row?.model, env.OPENROUTER_MODEL, 'openrouter/auto')
+  const temperature = pick(row?.temperature, env.OPENROUTER_TEMPERATURE, 0.3)
+  const maxTokens = pick(row?.maxTokens, env.OPENROUTER_MAX_TOKENS, 600)
+  const systemPrompt = pick(row?.systemPrompt, undefined, DEFAULT_SYSTEM_PROMPT)
+
+  return {
+    model: String(model.value).trim(),
+    temperature: Number(temperature.value),
+    maxTokens: Number(maxTokens.value),
+    systemPrompt: String(systemPrompt.value),
+    source: {
+      model: model.source,
+      temperature: temperature.source,
+      maxTokens: maxTokens.source,
+      systemPrompt: systemPrompt.source,
+    },
+    updatedAt: row?.updatedAt ?? null,
+  }
+}
+
+export async function saveAiSettings({ model, temperature, maxTokens, systemPrompt, updatedById }) {
+  const data = {
+    ...(model !== undefined ? { model: model === null ? null : String(model).trim() } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(systemPrompt !== undefined
+      ? { systemPrompt: systemPrompt === null ? null : String(systemPrompt).trim() }
+      : {}),
+    ...(updatedById !== undefined ? { updatedById } : {}),
+  }
+
+  await prisma.aiSetting.upsert({
+    where: { id: 'ai' },
+    update: data,
+    create: { id: 'ai', ...data },
+  })
+
+  return getAiSettings()
+}

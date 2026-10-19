@@ -1,0 +1,127 @@
+@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans:
+    'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-editorial: 'Newsreader', Georgia, serif;
+
+  --color-brand-50: #eff7f8;
+  --color-brand-100: #e2f0f2;
+  --color-brand-200: #cee3e6;
+  --color-brand-300: #a8cbd1;
+  --color-brand-400: #73a9b5;
+  --color-brand-500: #458392;
+  --color-brand-600: #286679;
+  --color-brand-700: #1c5063;
+  --color-brand-800: #173e50;
+  --color-brand-900: #0f2942;
+
+  --color-canvas: #f4f9fa;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.75rem;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-[#fafdfd] text-[#0f2942] antialiased;
+    font-family: var(--font-sans);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-600;
+  }
+}
+
+@layer components {
+  #root .public-shell {
+    display: flex;
+    min-height: 100svh;
+    flex-direction: column;
+  }
+
+  .public-shell :is(h1, h2, h3) {
+    font-family: var(--font-editorial);
+  }
+
+  .site-container {
+    @apply mx-auto w-full max-w-[1160px] px-5 sm:px-8;
+  }
+
+  .hero-photo {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: #dceeff;
+  }
+
+  .hero-photo::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background-image: url('/image.png');
+    background-repeat: no-repeat;
+    background-size: 265% auto;
+    background-position: 88% 10%;
+    filter: saturate(1.08);
+  }
+
+  .hero-photo::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(90deg, rgb(237 247 255 / 0.08), rgb(237 247 255 / 0.02));
+  }
+
+  .service-photo {
+    min-height: 126px;
+    background-image: url('/image.png');
+    background-repeat: no-repeat;
+    background-size: 360% auto;
+    background-color: #e7f3ff;
+  }
+
+  .service-photo--refill { background-position: 83% 9%; }
+  .service-photo--new { background-position: 95% 9%; }
+  .service-photo--dispenser { background-position: 80% 22%; }
+  .service-photo--bottle { background-position: 97% 22%; }
+
+  .editorial-label {
+    @apply text-[11px] font-semibold tracking-[.16em] text-brand-600 uppercase;
+  }
+
+  .wave-divider {
+    clip-path: ellipse(72% 52% at 26% 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root *,
+  #root *::before,
+  #root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@utility container-page {
+  @apply mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8;
+}

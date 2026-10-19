@@ -1,0 +1,441 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { env } from '../../config/env.js'
+import { classifyMessage } from '../ai/classifier.js'
+import { respondToMessage } from '../ai/chat.js'
+import { loadKnowledgeBase } from '../ai/knowledge.js'
+import { ApiError } from '../errors.js'
+import { prisma } from '../prisma.js'
+import { generateOrderNumber } from '../transactions-service.js'
+import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
+import { resolveIntent } from './intent.js'
+import { parseOrderDraft } from './order-parser.js'
+import { buildRuleBasedReply } from './reply.js'
+
+/**
+ * Bot WhatsApp berbasis webhook Fonnte.
+ *
+ * Alur: pesan masuk → catat → tentukan maksud (ML + aturan kata kunci) →
+ * (opsional) buat DRAF pesanan → balas dari data depot.
+ *
+ * Cara membalas diatur `WA_REPLY_MODE`:
+ * - `rules` (default): jawaban disusun dari database, cepat & gratis, tanpa LLM.
+ * - `ai`: memakai OpenRouter dengan konteks depot.
+ *
+ * Prinsip yang dipegang:
+ * - Chat TIDAK pernah langsung membuat transaksi keuangan; paling jauh membuat
+ *   draf pesanan yang harus dikonfirmasi staff.
+ * - Kegagalan AI/Fonnte tidak boleh membuat webhook gagal; pesan tetap dicatat.
+ */
+
+const mediaRoot = path.resolve(process.cwd(), env.WA_MEDIA_DIR)
+fs.mkdirSync(mediaRoot, { recursive: true })
+
+const FALLBACK_REPLY =
+  'Terima kasih, pesan Anda sudah kami terima. Petugas depot akan segera membalas.'
+
+const ATTACHMENT_REPLY =
+  'Terima kasih, lampiran Anda sudah kami terima dan akan diperiksa petugas depot.\n' +
+  'Mohon tunggu konfirmasi dari kami.'
+
+const OPEN_ORDER_WINDOW_MS = 60 * 60 * 1000
+
+// Jendela waktu pencocokan "echo": pesan masuk yang isinya sama dengan balasan
+// kita baru-baru ini dianggap sebagai pantulan pesan sendiri, bukan pesan baru.
+const ECHO_WINDOW_MS = 5 * 60 * 1000
+const BURST_WINDOW_MS = 60 * 1000
+
+function normalizePhone(value) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  // Samakan format 08xxx dan 628xxx agar perbandingan tidak gagal karena awalan.
+  if (digits.startsWith('62')) return digits
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  return digits
+}
+
+function normalizeText(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// Registry in-memory balasan yang baru dikirim. Dipakai untuk mendeteksi pantulan
+// lebih cepat daripada query database (juga menutup celah waktu antara pengiriman
+// dan penulisan baris OUT ke database).
+const recentlySent = new Map()
+
+function rememberSentBody(sender, body) {
+  const key = `${normalizePhone(sender)}::${normalizeText(body).slice(0, 200)}`
+  recentlySent.set(key, Date.now() + ECHO_WINDOW_MS)
+
+  if (recentlySent.size > 500) {
+    const now = Date.now()
+    for (const [entryKey, expiry] of recentlySent) {
+      if (expiry <= now) recentlySent.delete(entryKey)
+    }
+  }
+}
+
+function isInRecentSent(sender, body) {
+  const key = `${normalizePhone(sender)}::${normalizeText(body).slice(0, 200)}`
+  const expiry = recentlySent.get(key)
+  if (!expiry) return false
+  if (expiry <= Date.now()) {
+    recentlySent.delete(key)
+    return false
+  }
+  return true
+}
+
+/**
+ * Deteksi pantulan (echo) pesan milik device sendiri.
+ *
+ * Fonnte/WhatsApp Web kadang melaporkan pesan yang baru kita kirim sebagai
+ * pesan masuk (mis. pada chat dengan nomor sendiri). Tanpa pengaman ini bot
+ * akan membalas balasannya sendiri tanpa henti.
+ *
+ * Perbandingan memakai teks yang dinormalkan (spasi & huruf besar-kecil), karena
+ * teks yang dikembalikan bisa sedikit berbeda dari yang kita kirim.
+ */
+async function isEchoOfOurReply(sender, body) {
+  const target = normalizeText(body)
+  if (!target) return false
+
+  if (isInRecentSent(sender, body)) return true
+
+  const recent = await prisma.whatsappMessage.findMany({
+    where: {
+      sender,
+      direction: 'OUT',
+      createdAt: { gte: new Date(Date.now() - ECHO_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: { body: true },
+  })
+
+  return recent.some((row) => {
+    const candidate = normalizeText(row.body)
+    if (!candidate) return false
+    if (candidate === target) return true
+    // Toleransi bila pesan pantulan hanya sebagian (mis. terpotong).
+    const shortest = Math.min(candidate.length, target.length)
+    return shortest >= 40 && (candidate.startsWith(target.slice(0, shortest)) || target.startsWith(candidate.slice(0, shortest)))
+  })
+}
+
+function isOwnNumber(sender) {
+  const device = normalizePhone(env.WA_DEVICE)
+  if (!device) return false
+  return normalizePhone(sender) === device
+}
+
+/** Batas balasan per nomor per menit, jaring pengaman terakhir anti-loop. */
+async function isReplyBurstExceeded(sender) {
+  const count = await prisma.whatsappMessage.count({
+    where: {
+      sender,
+      direction: 'OUT',
+      createdAt: { gte: new Date(Date.now() - BURST_WINDOW_MS) },
+    },
+  })
+
+  return count >= env.WA_MAX_REPLIES_PER_MINUTE
+}
+
+export function whatsappMediaPath(storageKey) {
+  const resolved = path.resolve(mediaRoot, storageKey)
+  if (!resolved.startsWith(mediaRoot)) {
+    throw ApiError.badRequest('Lokasi berkas tidak valid.')
+  }
+  return resolved
+}
+
+/** Kunci deduplikasi agar percobaan ulang webhook tidak menghasilkan balasan ganda. */
+export function buildDedupeKey(payload) {
+  const parts = [payload?.device, payload?.sender, payload?.timestamp, payload?.message].filter(
+    (part) => part !== undefined && part !== null && String(part).trim() !== '',
+  )
+
+  if (parts.length < 3) return null
+
+  return crypto.createHash('sha256').update(parts.join('|')).digest('hex')
+}
+
+async function loadHistory(sender, limit) {
+  if (!limit) return []
+
+  const rows = await prisma.whatsappMessage.findMany({
+    where: { sender, body: { not: null } },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+    select: { direction: true, body: true },
+  })
+
+  return rows
+    .reverse()
+    .map((row) => ({
+      role: row.direction === 'IN' ? 'user' : 'assistant',
+      content: row.body,
+    }))
+}
+
+async function findOpenOrder(sender) {
+  return prisma.order.findFirst({
+    where: {
+      customerPhone: sender,
+      status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
+      createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+}
+
+async function createDraftOrder({ message, sender, contactName }) {
+  const existing = await findOpenOrder(sender)
+  if (existing) return { order: existing, created: false }
+
+  const products = await prisma.product.findMany({
+    where: { isActive: true },
+    select: { id: true, name: true, price: true },
+    orderBy: { createdAt: 'asc' },
+  })
+
+  const draft = parseOrderDraft({ message, products })
+  const orderNumber = await generateOrderNumber()
+
+  const items = draft.items.map((item) => ({
+    productId: item.productId,
+    productNameSnapshot: item.productName,
+    unitPriceSnapshot: item.unitPrice,
+    quantity: item.quantity,
+    subtotal: item.unitPrice * item.quantity,
+  }))
+
+  const totalAmount = items.length
+    ? items.reduce((sum, item) => sum + item.subtotal, 0)
+    : null
+
+  const order = await prisma.order.create({
+    data: {
+      orderNumber,
+      source: 'WHATSAPP',
+      status: 'BARU',
+      customerName: contactName || null,
+      customerPhone: sender,
+      address: draft.address,
+      notes: draft.notes,
+      paymentMethod: draft.paymentMethod,
+      totalAmount,
+      items: items.length ? { create: items } : undefined,
+    },
+  })
+
+  return { order, created: true }
+}
+
+function sanitizeExtension(extension, mimeType) {
+  const raw = String(extension ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (raw && raw.length <= 5) return raw
+  const fromMime = String(mimeType ?? '').split('/')[1]
+  if (fromMime && /^[a-z0-9]{2,5}$/.test(fromMime)) return fromMime
+  return 'bin'
+}
+
+/** Salin lampiran dari Fonnte (URL sementara) ke penyimpanan privat server. */
+async function downloadAttachment({ messageId, url, extension }) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), env.FONNTE_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) return
+
+    const mimeType = response.headers.get('content-type') ?? ''
+    if (!mimeType.startsWith('image/')) return
+
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.length === 0 || buffer.length > env.WA_MEDIA_MAX_BYTES) return
+
+    const fileName = `${crypto.randomUUID()}.${sanitizeExtension(extension, mimeType)}`
+    fs.writeFileSync(path.join(mediaRoot, fileName), buffer)
+
+    await prisma.whatsappMessage.update({
+      where: { id: messageId },
+      data: { mediaStorageKey: fileName, mediaMimeType: mimeType, mediaSize: buffer.length },
+    })
+  } catch {
+    // Lampiran bersifat opsional; kegagalan unduh tidak boleh menghentikan alur.
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function handleInboundMessage(payload) {
+  const sender = String(payload?.sender ?? '').trim()
+  if (!sender) return
+
+  if (env.WA_DEVICE && payload?.device && normalizePhone(payload.device) !== normalizePhone(env.WA_DEVICE)) {
+    return
+  }
+
+  const dedupeKey = buildDedupeKey(payload)
+  if (dedupeKey) {
+    const duplicate = await prisma.whatsappMessage.findUnique({
+      where: { dedupeKey },
+      select: { id: true },
+    })
+    if (duplicate) return
+  }
+
+  const body = String(payload?.message ?? '').trim() || null
+  const contactName = String(payload?.name ?? '').trim() || null
+  const history = await loadHistory(sender, env.WA_HISTORY_LIMIT)
+
+  const classification = body
+    ? await classifyMessage(body)
+    : { available: false, reason: 'Pesan tanpa teks.' }
+
+  // Maksud pesan: label dari model ML bila yakin, jika tidak dari aturan kata
+  // kunci. Dengan begitu bot tetap berfungsi tanpa layanan klasifikasi.
+  const intent = resolveIntent(body ?? '', classification)
+
+  const inbound = await prisma.whatsappMessage
+    .create({
+      data: {
+        direction: 'IN',
+        device: payload?.device ? String(payload.device) : null,
+        sender,
+        contactName,
+        body,
+        inboxId:
+          payload?.inboxid !== undefined && payload?.inboxid !== null
+            ? String(payload.inboxid)
+            : null,
+        dedupeKey,
+        mediaUrl: payload?.url ? String(payload.url) : null,
+        classificationLabel: classification.available
+          ? classification.label
+          : `rules:${intent}`,
+        classificationConfidence: classification.available ? classification.confidence : null,
+      },
+    })
+    .catch((error) => {
+      // P2002 = pelanggaran unique. Artinya webhook ini percobaan ulang Fonnte
+      // untuk pesan yang sudah diproses; hentikan tanpa membalas lagi.
+      if (error?.code === 'P2002') return null
+      throw error
+    })
+
+  if (!inbound) return
+
+  if (payload?.url) {
+    await downloadAttachment({
+      messageId: inbound.id,
+      url: String(payload.url),
+      extension: payload?.extension,
+    })
+  }
+
+  // Bot nonaktif: pesan tetap tercatat di dashboard, tetapi tidak dibalas.
+  if (!isWhatsappEnabled()) return
+
+  // --- Pengaman anti-loop -------------------------------------------------
+  // 1) Pesan dari nomor device sendiri tidak pernah dibalas.
+  if (isOwnNumber(sender)) {
+    console.warn('[wa] dilewati: pesan berasal dari nomor device sendiri.')
+    return
+  }
+
+  // 2) Pesan yang isinya sama dengan balasan kita baru-baru ini = pantulan.
+  if (await isEchoOfOurReply(sender, body)) {
+    console.warn('[wa] dilewati: terdeteksi pantulan balasan sendiri (anti-loop).')
+    return
+  }
+
+  // 3) Jaring pengaman terakhir: batasi jumlah balasan per nomor per menit.
+  if (await isReplyBurstExceeded(sender)) {
+    console.error(
+      `[wa] dilewati: batas ${env.WA_MAX_REPLIES_PER_MINUTE} balasan/menit untuk nomor ini tercapai.`,
+    )
+    return
+  }
+
+  let order = null
+
+  if (env.WA_AUTO_ORDER && intent === 'pemesanan') {
+    try {
+      const result = await createDraftOrder({ message: body ?? '', sender, contactName })
+      order = result.order
+      await prisma.whatsappMessage.update({
+        where: { id: inbound.id },
+        data: { orderId: order.id },
+      })
+    } catch (error) {
+      console.error('[wa] gagal membuat draf pesanan:', error?.message)
+    }
+  }
+
+  let reply
+
+  if (!body) {
+    reply = ATTACHMENT_REPLY
+  } else if (env.WA_REPLY_MODE === 'ai') {
+    try {
+      const result = await respondToMessage({ text: body, history, classification })
+      reply = result.reply
+    } catch (error) {
+      console.error('[wa] gagal menyusun balasan AI:', error?.message)
+      reply = FALLBACK_REPLY
+    }
+  } else {
+    // Mode aturan: jawaban diambil dari database depot, tanpa memanggil LLM.
+    try {
+      const knowledge = await loadKnowledgeBase()
+      reply = buildRuleBasedReply({
+        intent,
+        profile: knowledge.profile,
+        products: knowledge.products,
+        order,
+      })
+    } catch (error) {
+      console.error('[wa] gagal menyusun balasan aturan:', error?.message)
+      reply = FALLBACK_REPLY
+    }
+  }
+
+  // Mode AI tidak menyebut nomor pesanan, jadi tambahkan di sini. Mode aturan
+  // sudah menyertakannya pada templat pemesanan.
+  if (order && env.WA_REPLY_MODE === 'ai') {
+    reply = `${reply}\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}. Petugas depot akan mengonfirmasi detail dan totalnya.`
+  }
+
+  // Catat lebih dulu agar pantulan yang datang cepat tetap terdeteksi, bahkan
+  // sebelum baris OUT tersimpan di database.
+  rememberSentBody(sender, reply)
+
+  try {
+    await sendWhatsappMessage({
+      target: sender,
+      message: reply,
+      inboxId: payload?.inboxid ?? null,
+    })
+
+    await prisma.whatsappMessage.create({
+      data: {
+        direction: 'OUT',
+        device: payload?.device ? String(payload.device) : null,
+        sender,
+        contactName,
+        body: reply,
+        orderId: order?.id ?? null,
+      },
+    })
+  } catch (error) {
+    console.error('[wa] gagal mengirim balasan:', error?.message)
+  }
+}

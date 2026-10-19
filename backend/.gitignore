@@ -1,0 +1,8 @@
+node_modules/
+.env
+storage/proofs/*
+!storage/proofs/.gitkeep
+storage/whatsapp/*
+!storage/whatsapp/.gitkeep
+coverage/
+*.log
