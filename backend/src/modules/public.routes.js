@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+
 import { Router } from 'express'
 import { z } from 'zod'
 
@@ -5,9 +7,20 @@ import { env } from '../config/env.js'
 import { respondToMessage } from '../lib/ai/chat.js'
 import { isClassifierConfigured } from '../lib/ai/classifier.js'
 import { isAiEnabled } from '../lib/ai/settings.js'
+import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import { notifyOrderStatus } from '../lib/order-notify.js'
+import {
+  attachOrderProof,
+  createOrder,
+  createSubscription,
+  getOrderForCustomer,
+  normalizePhone,
+  repeatOrder,
+} from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
 import { rateLimit } from '../lib/rate-limit.js'
+import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
 
 const router = Router()
@@ -23,6 +36,57 @@ const publicChatSchema = z.object({
     )
     .max(10)
     .optional(),
+})
+
+const publicOrderSchema = z.object({
+  customerName: z.string().trim().min(2, 'Nama minimal 2 karakter.').max(120),
+  customerPhone: z.string().trim().min(9, 'Nomor WhatsApp minimal 9 digit.').max(20),
+  fulfillmentType: z.enum(['PICKUP', 'DELIVERY']),
+  address: z.string().trim().max(300).nullish(),
+  scheduledAt: z.string().trim().max(40).nullish(),
+  paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).default('TUNAI'),
+  notes: z.string().trim().max(500).nullish(),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        quantity: z.coerce.number().int().min(1).max(99),
+      }),
+    )
+    .min(1, 'Pilih minimal satu layanan.')
+    .max(20),
+})
+
+const lookupSchema = z.object({
+  orderNumber: z.string().trim().min(8).max(40),
+  customerPhone: z.string().trim().min(9).max(20),
+})
+
+const subscribeSchema = z.object({
+  productId: z.string().min(1).optional(),
+  quantity: z.coerce.number().int().min(1).max(99).optional(),
+  intervalDays: z.coerce.number().int().min(1).max(90).default(7),
+  fulfillmentType: z.enum(['PICKUP', 'DELIVERY']).optional(),
+  address: z.string().trim().max(300).nullish(),
+  notes: z.string().trim().max(300).nullish(),
+})
+
+/**
+ * Akses halaman status pesanan memakai capability token pada query string.
+ * Nomor pesanan saja tidak cukup, supaya data pelanggan tidak bisa ditebak.
+ */
+const requireOrderAccess = asyncHandler(async (req, res, next) => {
+  const order = await prisma.order.findUnique({
+    where: { orderNumber: req.params.orderNumber },
+    include: { items: true },
+  })
+
+  if (!order || !req.query.token || order.accessToken !== String(req.query.token)) {
+    throw ApiError.notFound('Pesanan tidak ditemukan atau tautan sudah tidak berlaku.')
+  }
+
+  req.order = order
+  next()
 })
 
 router.get(
@@ -62,6 +126,182 @@ router.get(
     })
 
     res.json({ data: items })
+  }),
+)
+
+// --- Pesanan publik -------------------------------------------------------
+// Pelanggan tidak perlu akun. Setelah pesanan dibuat, tautan status memakai
+// nomor pesanan + token acak (dikembalikan sekali di respons create).
+router.get(
+  '/order-config',
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: {
+        deliveryFee: env.ORDER_DELIVERY_FEE,
+        maxDaysAhead: env.ORDER_MAX_DAYS_AHEAD,
+        fulfillmentTypes: ['PICKUP', 'DELIVERY'],
+        paymentMethods: ['TUNAI', 'NON_TUNAI'],
+      },
+    })
+  }),
+)
+
+router.post(
+  '/orders/lookup',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  validate(lookupSchema),
+  asyncHandler(async (req, res) => {
+    const orderNumber = req.body.orderNumber.trim().toUpperCase()
+    const phone = normalizePhone(req.body.customerPhone)
+
+    const order = await prisma.order.findUnique({
+      where: { orderNumber },
+      select: { orderNumber: true, accessToken: true, customerPhone: true },
+    })
+
+    if (!order || normalizePhone(order.customerPhone) !== phone) {
+      throw ApiError.notFound(
+        'Pesanan tidak ditemukan. Periksa nomor pesanan dan nomor WhatsApp yang dipakai saat memesan.',
+      )
+    }
+
+    res.json({
+      data: { orderNumber: order.orderNumber, accessToken: order.accessToken },
+    })
+  }),
+)
+
+router.post(
+  '/orders',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  validate(publicOrderSchema),
+  asyncHandler(async (req, res) => {
+    const order = await createOrder({ ...req.body, source: 'WEB' })
+
+    // Best-effort: tautan status dikirim ke WhatsApp pelanggan agar tidak hilang
+    // saat mereka menutup browser. Kegagalan pengiriman tidak membatalkan pesanan.
+    await notifyOrderStatus(order.id)
+
+    res.status(201).json({ data: order })
+  }),
+)
+
+router.get(
+  '/orders/:orderNumber',
+  asyncHandler(async (req, res) => {
+    const order = await getOrderForCustomer(
+      req.params.orderNumber,
+      req.query.token ? String(req.query.token) : '',
+    )
+
+    res.json({ data: order })
+  }),
+)
+
+router.get(
+  '/orders/:orderNumber/proof',
+  requireOrderAccess,
+  asyncHandler(async (req, res) => {
+    const proof = await prisma.orderPaymentProof.findUnique({
+      where: { orderId: req.order.id },
+    })
+
+    if (!proof) throw ApiError.notFound('Pesanan ini belum memiliki bukti pembayaran.')
+
+    const absolutePath = proofAbsolutePath(proof.storageKey)
+    if (!fs.existsSync(absolutePath)) {
+      throw ApiError.notFound('Berkas bukti pembayaran tidak ditemukan pada penyimpanan.')
+    }
+
+    res.setHeader('Content-Type', proof.mimeType || 'application/octet-stream')
+    res.setHeader('Content-Disposition', 'inline')
+    res.sendFile(absolutePath)
+  }),
+)
+
+router.post(
+  '/orders/:orderNumber/proof',
+  rateLimit({
+    limit: env.PUBLIC_PROOF_RATE_LIMIT,
+    windowMs: env.PUBLIC_PROOF_RATE_WINDOW_MS,
+  }),
+  requireOrderAccess,
+  uploadProof,
+  asyncHandler(async (req, res) => {
+    await attachOrderProof({ orderId: req.order.id, file: req.file })
+
+    const order = await getOrderForCustomer(
+      req.params.orderNumber,
+      String(req.query.token),
+    )
+
+    res.status(201).json({ data: order })
+  }),
+)
+
+router.post(
+  '/orders/:orderNumber/repeat',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  requireOrderAccess,
+  asyncHandler(async (req, res) => {
+    const order = await repeatOrder({ order: req.order, source: 'WEB' })
+    await notifyOrderStatus(order.id)
+    res.status(201).json({ data: order })
+  }),
+)
+
+router.post(
+  '/orders/:orderNumber/subscribe',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  requireOrderAccess,
+  validate(subscribeSchema),
+  asyncHandler(async (req, res) => {
+    const firstItem = req.order.items.find((item) => item.productId)
+    const productId = req.body.productId ?? firstItem?.productId
+
+    if (!productId) {
+      throw ApiError.unprocessable('Pesanan ini tidak memiliki layanan yang bisa dijadikan langganan.')
+    }
+
+    const quantity =
+      req.body.quantity ??
+      req.order.items.find((item) => item.productId === productId)?.quantity ??
+      1
+
+    const customer = req.order.customerId
+      ? { id: req.order.customerId }
+      : await prisma.customer.upsert({
+          where: { phone: normalizePhone(req.order.customerPhone) },
+          update: {},
+          create: {
+            phone: normalizePhone(req.order.customerPhone),
+            name: req.order.customerName,
+          },
+        })
+
+    const subscription = await createSubscription({
+      customerId: customer.id,
+      productId,
+      quantity,
+      intervalDays: req.body.intervalDays,
+      address: req.body.address ?? req.order.address,
+      fulfillmentType: req.body.fulfillmentType ?? req.order.fulfillmentType,
+      notes: req.body.notes,
+    })
+
+    res.status(201).json({ data: subscription })
   }),
 )
 

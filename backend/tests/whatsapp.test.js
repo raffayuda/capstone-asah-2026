@@ -142,6 +142,7 @@ beforeEach(async () => {
   await prisma.orderItem.deleteMany({ where: { order: { customerPhone: { in: testPhones } } } })
   await prisma.whatsappMessage.deleteMany({ where: { sender: { in: testPhones } } })
   await prisma.order.deleteMany({ where: { customerPhone: { in: testPhones } } })
+  await prisma.customer.deleteMany({ where: { phone: { in: testPhones } } })
 
   product = await prisma.product.upsert({
     where: { id: `wa-product-${runId}` },
@@ -159,6 +160,7 @@ after(async () => {
   await prisma.orderItem.deleteMany({ where: { order: { customerPhone: { in: testPhones } } } })
   await prisma.whatsappMessage.deleteMany({ where: { sender: { in: testPhones } } })
   await prisma.order.deleteMany({ where: { customerPhone: { in: testPhones } } })
+  await prisma.customer.deleteMany({ where: { phone: { in: testPhones } } })
   await prisma.transactionItem.deleteMany({
     where: { transaction: { cashierId: accounts.owner.id } },
   })

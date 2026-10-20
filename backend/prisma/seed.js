@@ -174,6 +174,105 @@ async function seedDemoData(ownerId, staffId) {
   }
 }
 
+async function seedDemoOrders() {
+  if ((await prisma.order.count()) > 0) return
+
+  const products = await prisma.product.findMany({
+    where: { isActive: true },
+    orderBy: { createdAt: 'asc' },
+    take: 2,
+  })
+
+  if (products.length === 0) return
+
+  const dateKey = jakartaDateKey()
+
+  const demos = [
+    {
+      name: 'Dewi Lestari',
+      phone: '6281211112222',
+      fulfillmentType: 'DELIVERY',
+      address: 'Jl. Pasteur No. 88, Bandung',
+      paymentMethod: 'NON_TUNAI',
+      notes: 'Titip ke satpam jika tidak ada orang (data contoh).',
+      items: [{ product: products[0], quantity: 2 }],
+    },
+    {
+      name: 'Budi Santoso',
+      phone: '6281298765432',
+      fulfillmentType: 'PICKUP',
+      address: null,
+      paymentMethod: 'TUNAI',
+      notes: 'Ambil sore hari (data contoh).',
+      items: [{ product: products[0], quantity: 1 }],
+    },
+  ]
+
+  const customers = []
+
+  for (const [index, demo] of demos.entries()) {
+    const customer = await prisma.customer.upsert({
+      where: { phone: demo.phone },
+      update: {},
+      create: { phone: demo.phone, name: demo.name, address: demo.address },
+    })
+
+    customers.push(customer)
+
+    const items = demo.items.map((row) => ({
+      productId: row.product.id,
+      productNameSnapshot: row.product.name,
+      unitPriceSnapshot: row.product.price,
+      quantity: row.quantity,
+      subtotal: row.product.price * row.quantity,
+    }))
+
+    const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0)
+    const deliveryFee = demo.fulfillmentType === 'DELIVERY' ? 5000 : 0
+
+    await prisma.order.create({
+      data: {
+        orderNumber: `ORD-${dateKey.replace(/-/g, '')}-D${index + 1}`,
+        source: 'WEB',
+        status: 'BARU',
+        fulfillmentType: demo.fulfillmentType,
+        customerId: customer.id,
+        customerName: demo.name,
+        customerPhone: demo.phone,
+        address: demo.address,
+        paymentMethod: demo.paymentMethod,
+        subtotal,
+        deliveryFee,
+        totalAmount: subtotal + deliveryFee,
+        notes: demo.notes,
+        items: { create: items },
+        events: {
+          create: {
+            status: 'BARU',
+            note: 'Pesanan contoh dibuat saat seed',
+            actorType: 'SYSTEM',
+          },
+        },
+      },
+    })
+  }
+
+  if ((await prisma.subscription.count()) === 0 && customers[0]) {
+    await prisma.subscription.create({
+      data: {
+        customerId: customers[0].id,
+        productId: products[0].id,
+        quantity: 2,
+        intervalDays: 7,
+        nextRunAt: new Date(Date.now() + 7 * 86400000),
+        address: customers[0].address,
+        fulfillmentType: 'DELIVERY',
+        notes: 'Langganan contoh (data contoh).',
+      },
+    })
+  }
+}
+
 async function main() {
   await prisma.depotProfile.upsert({
     where: { id: 'depot' },
@@ -203,6 +302,7 @@ async function main() {
 
   if (env.SEED_DEMO_DATA) {
     await seedDemoData(owner.id, staff.id)
+    await seedDemoOrders()
   }
 
   console.log('Seed selesai.')

@@ -22,46 +22,59 @@ function ChatBubble({ message, showMeta }) {
     <div className={cn('flex gap-2.5', isUser ? 'flex-row-reverse' : 'flex-row')}>
       <span
         className={cn(
-          'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full',
-          isUser ? 'bg-brand-100 text-brand-700' : 'bg-slate-100 text-slate-600',
+          'mt-0.5 grid size-7 shrink-0 place-items-center border',
+          isUser
+            ? 'border-ink bg-ink text-white'
+            : 'border-line bg-white text-muted',
         )}
         aria-hidden="true"
       >
-        {isUser ? <User className="size-4" /> : <Bot className="size-4" />}
+        {isUser ? (
+          <User className="size-3.5" strokeWidth={1.7} />
+        ) : (
+          <Bot className="size-3.5" strokeWidth={1.7} />
+        )}
       </span>
 
       <div className={cn('max-w-[85%] space-y-1.5', isUser && 'items-end text-right')}>
         <div
           className={cn(
-            'rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap',
+            'rounded-[2px] px-3.5 py-2.5 text-[13px] leading-6 whitespace-pre-wrap',
             isUser
-              ? 'bg-brand-600 text-white'
+              ? 'bg-ink text-white'
               : isError
                 ? 'border border-red-200 bg-red-50 text-red-800'
-                : 'border border-slate-200 bg-white text-slate-700',
+                : 'border border-line bg-white text-ink-soft',
           )}
         >
           {message.content}
         </div>
 
-        {showMeta && !isUser && !isError && (message.model || message.classification) && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-            {message.model && <span className="rounded-md bg-slate-100 px-1.5 py-0.5">{message.model}</span>}
-            {message.classification?.available && (
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5">
+        {showMeta &&
+        !isUser &&
+        !isError &&
+        (message.model || message.classification) ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {message.model ? (
+              <span className="border border-line bg-mist px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-muted">
+                {message.model}
+              </span>
+            ) : null}
+            {message.classification?.available ? (
+              <span className="border border-line bg-mist px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-muted">
                 {message.classification.label}
                 {typeof message.classification.confidence === 'number'
                   ? ` · ${(message.classification.confidence * 100).toFixed(0)}%`
                   : ''}
               </span>
-            )}
-            {message.needsClarification && (
-              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-amber-700">
+            ) : null}
+            {message.needsClarification ? (
+              <span className="border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-amber-800">
                 {CLARIFICATION_LABEL}
               </span>
-            )}
+            ) : null}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   )
@@ -149,57 +162,59 @@ export function ChatPanel({
         aria-live="polite"
         aria-label="Percakapan asisten depot"
         className={cn(
-          'flex flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/60 p-4',
+          'flex flex-1 flex-col gap-4 overflow-y-auto border border-line bg-paper p-4',
           // `min-h-0` penting agar area ini boleh menyusut di dalam panel pendek
           // (widget melayang); tanpa itu input bisa terdorong keluar panel.
           compact ? 'min-h-0' : 'min-h-72',
         )}
       >
-        {messages.length === 0 && !sending && (
+        {messages.length === 0 && !sending ? (
           <div
             className={cn(
-              'flex flex-1 flex-col items-center justify-center gap-2 text-center',
+              'flex flex-1 flex-col items-center justify-center gap-3 text-center',
               compact ? 'py-4' : 'py-8',
             )}
           >
-            <span className="flex size-11 items-center justify-center rounded-full bg-white text-slate-400 shadow-xs">
-              <Bot className="size-5" aria-hidden="true" />
+            <span className="grid size-10 place-items-center border border-line bg-white text-muted">
+              <Bot className="size-4" strokeWidth={1.6} aria-hidden="true" />
             </span>
-            <p className="max-w-sm text-sm text-slate-500">{emptyHint}</p>
+            <p className="max-w-[38ch] text-[12.5px] leading-6 text-muted">
+              {emptyHint}
+            </p>
           </div>
-        )}
+        ) : null}
 
         {messages.map((message, index) => (
           <ChatBubble key={index} message={message} showMeta={showMeta} />
         ))}
 
-        {sending && (
-          <div className="flex items-center gap-2.5 text-sm text-slate-500">
-            <span className="flex size-8 items-center justify-center rounded-full bg-slate-100 text-slate-600">
-              <Bot className="size-4" aria-hidden="true" />
+        {sending ? (
+          <div className="flex items-center gap-2.5 text-[12.5px] text-muted">
+            <span className="grid size-7 place-items-center border border-line bg-white text-muted">
+              <Bot className="size-3.5" strokeWidth={1.7} aria-hidden="true" />
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5">
+            <span className="inline-flex items-center gap-2 border border-line bg-white px-3 py-2">
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
-              Asisten sedang menyusun jawaban…
+              Asisten sedang menyusun jawaban
             </span>
           </div>
-        )}
+        ) : null}
       </div>
 
-      {messages.length === 0 && !disabled && (
+      {messages.length === 0 && !disabled ? (
         <div className="flex flex-wrap gap-2">
           {SUGGESTIONS.map((suggestion) => (
             <button
               key={suggestion}
               type="button"
               onClick={() => send(suggestion)}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700"
+              className="rounded-[2px] border border-line bg-white px-2.5 py-1.5 text-[11.5px] text-ink-soft transition-colors hover:border-ink hover:bg-mist"
             >
               {suggestion}
             </button>
           ))}
         </div>
-      )}
+      ) : null}
 
       <form onSubmit={handleSubmit} className="flex items-end gap-2">
         <label htmlFor="chat-input" className="sr-only">
@@ -210,23 +225,27 @@ export function ChatPanel({
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={disabled ? disabledReason : 'Tulis pertanyaan Anda…'}
+          placeholder={disabled ? disabledReason : 'Tulis pertanyaan Anda'}
           disabled={disabled || sending}
           rows={2}
           className="min-h-10 resize-none"
         />
-        <Button type="submit" disabled={disabled || sending || !input.trim()} aria-label="Kirim pesan">
+        <Button
+          type="submit"
+          disabled={disabled || sending || !input.trim()}
+          aria-label="Kirim pesan"
+        >
           <Send aria-hidden="true" />
           Kirim
         </Button>
       </form>
 
-      {!compact && (
-        <p className="text-xs text-slate-400">
-          Jawaban diambil dari informasi resmi depot. Unggahan bukti pembayaran dan data
-          transaksi tidak pernah dikirim ke layanan AI.
+      {!compact ? (
+        <p className="text-[11px] leading-5 text-muted">
+          Jawaban diambil dari informasi resmi depot. Unggahan bukti pembayaran
+          dan data transaksi tidak pernah dikirim ke layanan AI.
         </p>
-      )}
+      ) : null}
     </div>
   )
 }

@@ -9,13 +9,13 @@ function Table({ className, ...props }) {
 }
 
 function TableHeader({ className, ...props }) {
-  return <thead className={cn('bg-slate-50', className)} {...props} />
+  return <thead className={cn('bg-mist', className)} {...props} />
 }
 
 function TableBody({ className, ...props }) {
   return (
     <tbody
-      className={cn('divide-y divide-slate-100 [&_tr:last-child]:border-0', className)}
+      className={cn('divide-y divide-line [&_tr:last-child]:border-0', className)}
       {...props}
     />
   )
@@ -24,7 +24,7 @@ function TableBody({ className, ...props }) {
 function TableRow({ className, ...props }) {
   return (
     <tr
-      className={cn('transition-colors hover:bg-slate-50/70', className)}
+      className={cn('transition-colors hover:bg-mist/70', className)}
       {...props}
     />
   )
@@ -34,7 +34,7 @@ function TableHead({ className, ...props }) {
   return (
     <th
       className={cn(
-        'h-11 px-4 text-left align-middle text-xs font-semibold tracking-wide text-slate-500 uppercase whitespace-nowrap',
+        'h-10 px-4 text-left align-middle font-mono text-[10px] font-medium tracking-[0.14em] text-muted uppercase whitespace-nowrap',
         className,
       )}
       {...props}
@@ -44,16 +44,16 @@ function TableHead({ className, ...props }) {
 
 function TableCell({ className, ...props }) {
   return (
-    <td className={cn('px-4 py-3 align-middle text-slate-700', className)} {...props} />
+    <td
+      className={cn('px-4 py-3 align-middle text-[13px] text-ink-soft', className)}
+      {...props}
+    />
   )
 }
 
 function TableCaption({ className, ...props }) {
   return (
-    <caption
-      className={cn('mt-4 text-sm text-slate-500', className)}
-      {...props}
-    />
+    <caption className={cn('mt-4 text-[12px] text-muted', className)} {...props} />
   )
 }
 

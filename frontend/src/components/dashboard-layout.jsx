@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   Droplets,
   FileText,
-  Gauge,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -12,10 +11,11 @@ import {
   MessageSquare,
   Receipt,
   ShoppingCart,
+  UserRound,
   Users,
 } from 'lucide-react'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +34,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useAuth } from '@/context/auth-context'
+import { useApiResource } from '@/hooks/useApiResource'
+import { api, endpoints } from '@/lib/api'
 import { ROLE_LABEL } from '@/lib/constants'
 import { initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -48,7 +50,8 @@ const navGroups = [
         label: 'Transaksi',
         icon: Receipt,
       },
-      { to: '/dashboard/pesanan', label: 'Pesanan WhatsApp', icon: ShoppingCart },
+      { to: '/dashboard/pesanan', label: 'Pesanan', icon: ShoppingCart },
+      { to: '/dashboard/pelanggan', label: 'Pelanggan', icon: UserRound },
       { to: '/dashboard/laporan', label: 'Laporan', icon: FileText, ownerOnly: true },
     ],
   },
@@ -62,7 +65,7 @@ const navGroups = [
     ],
   },
   {
-    label: 'Lainnya',
+    label: 'Asisten',
     items: [
       {
         to: '/dashboard/chatbot',
@@ -79,11 +82,32 @@ const navGroups = [
   },
 ]
 
+const navItemClass = ({ isActive }, collapsed) =>
+  cn(
+    'flex items-center gap-3 rounded-[2px] border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors',
+    isActive
+      ? 'border-accent bg-accent-soft text-accent-dark'
+      : 'border-transparent text-ink-soft hover:bg-mist hover:text-ink',
+    collapsed && 'justify-center px-0',
+  )
+
 export function DashboardLayout() {
   const { user, isOwner, logout } = useAuth()
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+
+  const summary = useApiResource(({ signal }) =>
+    api.get(endpoints.ordersSummary, { signal }),
+  )
+  const newOrderCount = summary.data?.data?.counts?.BARU ?? 0
+  const dueSubscriptions = summary.data?.data?.subscriptionDue ?? 0
+  const location = useLocation()
+
+  useEffect(() => {
+    summary.reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
 
   async function handleLogout() {
     await logout()
@@ -98,20 +122,24 @@ export function DashboardLayout() {
     <div className="flex min-h-svh bg-canvas">
       <aside
         className={cn(
-          'hidden shrink-0 flex-col border-r border-slate-200 bg-white transition-all lg:sticky lg:top-0 lg:flex lg:h-svh lg:self-start',
-          collapsed ? 'lg:w-20' : 'lg:w-64',
+          'hidden shrink-0 flex-col border-r border-line bg-white transition-all lg:sticky lg:top-0 lg:flex lg:h-svh lg:self-start',
+          collapsed ? 'lg:w-[76px]' : 'lg:w-[248px]',
         )}
       >
-        <div className="flex h-16 items-center gap-2 border-b border-slate-100 px-4">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white">
-            <Droplets className="size-5" aria-hidden="true" />
+        <div className="flex h-[64px] items-center gap-2.5 border-b border-line px-4">
+          <span className="grid size-8 shrink-0 place-items-center bg-ink text-white">
+            <Droplets className="size-4" strokeWidth={1.6} aria-hidden="true" />
           </span>
-          {!collapsed && (
-            <span className="leading-tight">
-              <span className="block text-sm font-bold text-slate-900">Tirta Mandiri</span>
-              <span className="block text-xs text-slate-500">Panel Depot</span>
+          {!collapsed ? (
+            <span className="min-w-0 leading-none">
+              <span className="block truncate font-display text-[14px] font-medium tracking-tight text-ink">
+                Tirta Mandiri
+              </span>
+              <span className="label-mono mt-1.5 block text-[8px] text-muted">
+                Panel depot
+              </span>
             </span>
-          )}
+          ) : null}
         </div>
 
         <nav className="flex-1 space-y-6 overflow-y-auto p-3">
@@ -121,29 +149,33 @@ export function DashboardLayout() {
 
             return (
               <div key={group.label} className="space-y-1">
-                {!collapsed && (
-                  <p className="px-3 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {!collapsed ? (
+                  <p className="label-mono px-3 pb-1 text-[8.5px] text-muted">
                     {group.label}
                   </p>
-                )}
+                ) : null}
                 {items.map((item) => (
                   <NavLink
                     key={item.to}
                     to={item.to}
                     end={item.end}
                     title={item.label}
-                    className={({ isActive }) =>
-                      cn(
-                        'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
-                        isActive
-                          ? 'bg-brand-50 text-brand-700'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
-                        collapsed && 'justify-center px-0',
-                      )
-                    }
+                    className={(state) => navItemClass(state, collapsed)}
                   >
-                    <item.icon className="size-4 shrink-0" aria-hidden="true" />
-                    {!collapsed && <span className="truncate">{item.label}</span>}
+                    <item.icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                    {!collapsed ? <span className="truncate">{item.label}</span> : null}
+                    {!collapsed && item.to === '/dashboard/pesanan' && newOrderCount > 0 ? (
+                      <span className="ml-auto border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
+                        {newOrderCount}
+                      </span>
+                    ) : null}
+                    {!collapsed &&
+                    item.to === '/dashboard/pelanggan' &&
+                    dueSubscriptions > 0 ? (
+                      <span className="ml-auto border border-amber-200 bg-amber-50 px-1.5 font-mono text-[9px] leading-4 text-amber-700">
+                        {dueSubscriptions}
+                      </span>
+                    ) : null}
                   </NavLink>
                 ))}
               </div>
@@ -151,24 +183,24 @@ export function DashboardLayout() {
           })}
         </nav>
 
-        <div className="border-t border-slate-100 p-3">
+        <div className="border-t border-line p-3">
           <Button
             variant="ghost"
             size="sm"
-            className={cn('w-full', collapsed && 'px-0')}
+            className={cn('w-full justify-start', collapsed && 'justify-center px-0')}
             onClick={() => setCollapsed((value) => !value)}
           >
             <ChevronLeft
               className={cn('transition-transform', !collapsed && 'rotate-180')}
               aria-hidden="true"
             />
-            {!collapsed && 'Ciutkan menu'}
+            {!collapsed ? 'Ciutkan menu' : null}
           </Button>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
+        <header className="sticky top-0 z-30 flex h-[64px] items-center justify-between gap-4 border-b border-line bg-white px-4 sm:px-6">
           <div className="flex items-center gap-2 lg:hidden">
             <Button
               variant="outline"
@@ -178,32 +210,33 @@ export function DashboardLayout() {
             >
               <Menu aria-hidden="true" />
             </Button>
-            <span className="flex size-9 items-center justify-center rounded-xl bg-brand-600 text-white">
-              <Droplets className="size-5" aria-hidden="true" />
+            <span className="grid size-8 place-items-center bg-ink text-white">
+              <Droplets className="size-4" strokeWidth={1.6} aria-hidden="true" />
             </span>
-            <span className="text-sm font-bold text-slate-900">Tirta Mandiri</span>
+            <span className="font-display text-[14px] font-medium tracking-tight text-ink">
+              Tirta Mandiri
+            </span>
           </div>
 
-          <div className="hidden items-center gap-2 text-sm text-slate-500 lg:flex">
-            <Gauge className="size-4" aria-hidden="true" />
-            <span>Panel operasional depot</span>
-          </div>
+          <p className="hidden text-[12px] text-muted lg:block">
+            Panel operasional depot
+          </p>
 
           <div className="flex items-center gap-2">
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
               <Link to="/">Lihat halaman publik</Link>
             </Button>
 
             <DropdownMenu>
-              <DropdownMenuTrigger className="inline-flex items-center gap-2 rounded-xl border border-slate-200 py-1.5 pr-2 pl-1.5 text-sm transition-colors hover:bg-slate-50">
-                <span className="flex size-7 items-center justify-center rounded-lg bg-brand-100 text-xs font-bold text-brand-700">
+              <DropdownMenuTrigger className="inline-flex items-center gap-2 rounded-[2px] border border-line py-1.5 pr-2.5 pl-1.5 text-sm transition-colors hover:bg-mist">
+                <span className="grid size-7 place-items-center bg-accent-soft font-mono text-[10px] font-semibold text-accent-dark">
                   {initials(user?.name)}
                 </span>
                 <span className="hidden text-left leading-tight sm:block">
-                  <span className="block font-medium text-slate-800">
+                  <span className="block text-[12.5px] font-medium text-ink">
                     {user?.name || 'Pengguna'}
                   </span>
-                  <span className="block text-xs text-slate-500">
+                  <span className="block text-[10.5px] text-muted">
                     {ROLE_LABEL[user?.role] || user?.role}
                   </span>
                 </span>
@@ -220,7 +253,7 @@ export function DashboardLayout() {
           </div>
         </header>
 
-        <div className="flex-1 p-4 sm:p-6">
+        <div className="flex-1 p-4 sm:p-6 lg:p-8">
           <Outlet />
         </div>
       </div>
@@ -228,7 +261,7 @@ export function DashboardLayout() {
       <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
         <DialogContent className="top-3 bottom-3 left-3 max-w-72 translate-y-0">
           <DialogHeader>
-            <DialogTitle>Menu Navigasi</DialogTitle>
+            <DialogTitle>Menu navigasi</DialogTitle>
             <DialogDescription>
               Login sebagai {ROLE_LABEL[user?.role] || user?.role}.
             </DialogDescription>
@@ -241,17 +274,15 @@ export function DashboardLayout() {
                 to={item.to}
                 end={item.end}
                 onClick={() => setMobileOpen(false)}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
-                    isActive
-                      ? 'bg-brand-50 text-brand-700'
-                      : 'text-slate-600 hover:bg-slate-100',
-                  )
-                }
+                className={(state) => navItemClass(state, false)}
               >
-                <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                <item.icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
+                {item.to === '/dashboard/pesanan' && newOrderCount > 0 ? (
+                  <span className="ml-auto border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
+                    {newOrderCount}
+                  </span>
+                ) : null}
               </NavLink>
             ))}
           </nav>

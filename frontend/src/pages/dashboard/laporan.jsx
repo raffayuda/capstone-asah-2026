@@ -212,7 +212,7 @@ export function Laporan() {
               Rekap Harian
             </CardTitle>
             <CardDescription>
-              Rentang {formatDate(applied.from)} — {formatDate(applied.to)}
+              Rentang {formatDate(applied.from)} sampai {formatDate(applied.to)}
             </CardDescription>
           </CardHeader>
 

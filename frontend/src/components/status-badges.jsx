@@ -1,10 +1,27 @@
 import { Badge } from '@/components/ui/badge'
 import {
+  fulfillmentLabel,
+  orderSourceLabel,
   orderStatusLabel,
   paymentMethodLabel,
+  paymentStatusLabel,
   transactionStatusLabel,
   verificationStatusLabel,
 } from '@/lib/constants'
+
+const ORDER_VARIANT = {
+  BARU: 'warning',
+  DIKONFIRMASI: 'info',
+  DIPROSES: 'info',
+  SELESAI: 'success',
+  DIBATALKAN: 'destructive',
+}
+
+const PAYMENT_VARIANT = {
+  BELUM_BAYAR: 'outline',
+  MENUNGGU_VERIFIKASI: 'warning',
+  LUNAS: 'success',
+}
 
 export function TransactionStatusBadge({ status }) {
   return (
@@ -35,18 +52,26 @@ export function VerificationStatusBadge({ status }) {
   return <Badge variant={variant}>{verificationStatusLabel(status)}</Badge>
 }
 
-const ORDER_STATUS_VARIANT = {
-  BARU: 'warning',
-  DIKONFIRMASI: 'info',
-  DIPROSES: 'info',
-  SELESAI: 'success',
-  DIBATALKAN: 'destructive',
-}
-
 export function OrderStatusBadge({ status }) {
   return (
-    <Badge variant={ORDER_STATUS_VARIANT[status] ?? 'neutral'}>
+    <Badge variant={ORDER_VARIANT[status] ?? 'neutral'}>
       {orderStatusLabel(status)}
     </Badge>
   )
+}
+
+export function PaymentStatusBadge({ status }) {
+  return (
+    <Badge variant={PAYMENT_VARIANT[status] ?? 'neutral'}>
+      {paymentStatusLabel(status)}
+    </Badge>
+  )
+}
+
+export function FulfillmentBadge({ type }) {
+  return <Badge variant="outline">{fulfillmentLabel(type)}</Badge>
+}
+
+export function OrderSourceBadge({ source }) {
+  return <Badge variant="neutral">{orderSourceLabel(source)}</Badge>
 }

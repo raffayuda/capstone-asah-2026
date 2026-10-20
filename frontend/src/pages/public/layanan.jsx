@@ -1,32 +1,14 @@
-import { Droplet } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { ArrowRight, ArrowUpRight, Info } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
+import { Photo, Reveal } from '@/components/public-ui'
 import { AsyncBoundary } from '@/components/state-blocks'
-import { api, endpoints } from '@/lib/api'
+import { Button } from '@/components/ui/button'
 import { useApiResource } from '@/hooks/useApiResource'
+import { api, endpoints } from '@/lib/api'
 import { formatRupiah } from '@/lib/format'
-
-const gridVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.07 } },
-}
-
-const cardVariants = {
-  hidden: { opacity: 0, y: 16 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.4, ease: 'easeOut' } },
-}
-
-const headerVariants = {
-  hidden: {},
-  visible: {
-    transition: { staggerChildren: 0.08, delayChildren: 0.05 },
-  },
-}
-
-const headerLine = {
-  hidden: { opacity: 0, y: 14 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.4, ease: 'easeOut' } },
-}
+import { fadeUp } from '@/lib/motion'
 
 export function LayananPublik() {
   const products = useApiResource(({ signal }) =>
@@ -36,85 +18,165 @@ export function LayananPublik() {
   const services = products.data?.data ?? []
 
   return (
-    <motion.div
-      initial="hidden"
-      animate="visible"
-      variants={headerVariants}
-      className="bg-[#fafdfd] py-12 sm:py-16"
-    >
-      <div className="site-container space-y-10">
-        <motion.div variants={headerLine} className="max-w-2xl space-y-3">
-          <p className="editorial-label">Layanan Kami</p>
-          <h1 className="text-4xl font-medium tracking-tight text-[#0f2942] sm:text-5xl">
-            Daftar Layanan dan Harga
-          </h1>
-          <p className="max-w-xl text-sm leading-7 text-[#627b8a]">
-            Harga di bawah ini merupakan harga yang dipublikasikan oleh depot. Hubungi
-            depot untuk pemesanan dalam jumlah besar atau kebutuhan khusus.
-          </p>
-        </motion.div>
-
-        <AsyncBoundary
-          loading={products.loading}
-          error={products.error}
-          onRetry={products.reload}
-          isEmpty={services.length === 0}
-          loadingRows={4}
-          emptyState={
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35 }}
-              className="border-y border-dashed border-[#cbdcde] bg-white px-6 py-12 text-center"
-            >
-              <p className="font-semibold text-[#0f2942]">
-                Belum ada layanan yang dipublikasikan
-              </p>
-              <p className="mt-1 text-sm text-[#627b8a]">
-                Hubungi depot untuk informasi layanan dan harga terbaru.
-              </p>
-            </motion.div>
-          }
-        >
+    <div>
+      <section className="border-b border-line">
+        <div className="site-container grid gap-10 pt-12 pb-12 sm:pt-16 sm:pb-14 lg:grid-cols-[1.05fr_.95fr] lg:items-end lg:gap-16">
           <motion.div
-            variants={gridVariants}
             initial="hidden"
             animate="visible"
-            className="grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3"
+            variants={{
+              hidden: {},
+              visible: { transition: { staggerChildren: 0.08 } },
+            }}
+            className="max-w-[36rem]"
           >
-            {services.map((service) => (
-              <motion.article
-                key={service.id}
-                variants={cardVariants}
-                whileHover={{ y: -4 }}
-                transition={{ duration: 0.2, ease: 'easeOut' }}
-                className="flex flex-col border-t border-[#dce9ea] bg-white py-6"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="flex size-11 items-center justify-center rounded-full bg-brand-50 text-brand-700">
-                    <Droplet className="size-6" aria-hidden="true" />
-                  </span>
-                  <span className="text-xs text-[#627b8a]">Harga berlaku di depot</span>
-                </div>
-
-                <h2 className="mt-5 text-xl font-medium text-[#0f2942]">
-                  {service.name}
-                </h2>
-                {service.description && (
-                  <p className="mt-1 text-sm leading-6 text-[#627b8a]">
-                    {service.description}
-                  </p>
-                )}
-
-                <p className="mt-5 text-sm text-[#627b8a]">Mulai dari</p>
-                <p className="text-2xl font-semibold text-[#0f2942]">
-                  {formatRupiah(service.price)}
-                </p>
-              </motion.article>
-            ))}
+            <motion.p variants={fadeUp} className="label-mono text-accent">
+              Layanan dan harga
+            </motion.p>
+            <motion.h1
+              variants={fadeUp}
+              className="display-page mt-5 text-ink"
+            >
+              Layanan dan harga di depot.
+            </motion.h1>
+            <motion.p variants={fadeUp} className="lede mt-6">
+              Harga di bawah adalah harga yang dipublikasikan pemilik depot.
+              Untuk jumlah besar atau kebutuhan khusus, konfirmasi dulu ke
+              petugas.
+            </motion.p>
           </motion.div>
-        </AsyncBoundary>
-      </div>
-    </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: [0.22, 0.8, 0.2, 1], delay: 0.08 }}
+            className="border border-line bg-white p-2"
+          >
+            <Photo
+              src="/photos/depot-wide.jpg"
+              alt="Galon air dan unit penyaring di dalam depot"
+              width={450}
+              height={272}
+              eager
+              className="aspect-[450/272]"
+            />
+          </motion.div>
+        </div>
+      </section>
+
+      <section className="border-b border-line bg-white">
+        <div className="site-container py-12 sm:py-16">
+          <div className="mb-6 flex items-baseline justify-between gap-6">
+            <p className="label-mono text-muted">Daftar layanan</p>
+            <p className="label-mono text-muted">
+              {services.length ? `${services.length} layanan` : 'Belum ada data'}
+            </p>
+          </div>
+
+          <AsyncBoundary
+            loading={products.loading}
+            error={products.error}
+            onRetry={products.reload}
+            isEmpty={services.length === 0}
+            loadingRows={4}
+            emptyState={
+              <div className="border-y border-line py-12">
+                <p className="font-display text-[19px] text-ink">
+                  Belum ada layanan yang dipublikasikan
+                </p>
+                <p className="mt-2 max-w-[52ch] text-[13.5px] leading-6 text-muted">
+                  Pemilik depot belum mencantumkan layanan dan harga di halaman
+                  publik. Hubungi depot untuk informasi terbaru.
+                </p>
+                <Button asChild variant="outline" size="sm" className="mt-6">
+                  <Link to="/tentang-kami">
+                    Hubungi depot
+                    <ArrowUpRight aria-hidden="true" />
+                  </Link>
+                </Button>
+              </div>
+            }
+          >
+            <motion.ul
+              initial="hidden"
+              animate="visible"
+              variants={{
+                hidden: {},
+                visible: { transition: { staggerChildren: 0.06 } },
+              }}
+              className="border-b border-line sm:border-b-0"
+            >
+              {services.map((service) => (
+                <motion.li
+                  key={service.id}
+                  variants={fadeUp}
+                  className="grid grid-cols-1 gap-3 border-b border-line py-6 sm:grid-cols-[1fr_190px] sm:items-baseline sm:gap-8 sm:py-7"
+                >
+                  <div>
+                    <h2 className="font-display text-[18px] tracking-tight text-ink">
+                      {service.name}
+                    </h2>
+                    {service.description ? (
+                      <p className="mt-1.5 max-w-[54ch] text-[13px] leading-6 text-muted">
+                        {service.description}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="sm:text-right">
+                    <span className="label-mono block text-[9px] text-muted sm:hidden">
+                      Harga
+                    </span>
+                    <span className="font-mono text-[17px] font-medium tracking-tight text-ink tabular-nums">
+                      {formatRupiah(service.price)}
+                    </span>
+                    <Link
+                      to={`/pesan?layanan=${service.id}`}
+                      className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-accent transition-colors hover:text-accent-dark"
+                    >
+                      Pesan
+                      <ArrowRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </motion.li>
+              ))}
+            </motion.ul>
+          </AsyncBoundary>
+
+          <div className="mt-8 flex items-start gap-3 border border-line bg-paper px-5 py-4">
+            <Info
+              className="mt-0.5 size-4 shrink-0 text-accent"
+              strokeWidth={1.6}
+              aria-hidden="true"
+            />
+            <p className="max-w-[70ch] text-[12.5px] leading-6 text-muted">
+              Harga yang tampil adalah data terakhir yang dipublikasikan pemilik
+              depot. Harga dapat berubah, dan ketersediaan layanan antar
+              berbeda-beda sesuai area.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div className="site-container flex flex-col gap-6 py-12 sm:flex-row sm:items-center sm:justify-between sm:py-14">
+          <Reveal>
+            <h2 className="font-display text-[22px] tracking-tight text-ink">
+              Butuh jumlah besar?
+            </h2>
+            <p className="mt-2 max-w-[52ch] text-[13.5px] leading-6 text-muted">
+              Tanyakan ketersediaan galon dan jadwal pengantaran ke depot
+              sebelum menentukan jumlah.
+            </p>
+          </Reveal>
+          <Button asChild size="lg" className="shrink-0 self-start sm:self-auto">
+            <Link to="/tentang-kami">
+              Hubungi depot
+              <ArrowUpRight aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
+      </section>
+    </div>
   )
 }

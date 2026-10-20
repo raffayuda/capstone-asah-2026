@@ -51,6 +51,63 @@ Tidak membutuhkan autentikasi. Hanya data yang ditandai publik yang dikembalikan
 | GET | `/public/products` | Produk aktif saja |
 | GET | `/public/depot-profile` | `null` bila `isPublishedOnWebsite` false |
 | GET | `/public/faqs` | Hanya FAQ dengan `isPublished` true |
+| GET | `/public/order-config` | Ongkos kirim dan batas jadwal dari server |
+| POST | `/public/orders` | Membuat pesanan, rate limited |
+| POST | `/public/orders/lookup` | Cari tautan status dengan nomor pesanan + nomor WhatsApp |
+| GET | `/public/orders/:orderNumber?token=` | Status pesanan, butuh token akses |
+| POST | `/public/orders/:orderNumber/proof?token=` | Unggah bukti bayar (multipart, field `proof`) |
+| GET | `/public/orders/:orderNumber/proof?token=` | Unduh bukti bayar pesanan |
+| POST | `/public/orders/:orderNumber/repeat?token=` | Buat pesanan baru dari pesanan lama |
+| POST | `/public/orders/:orderNumber/subscribe?token=` | Aktifkan langganan dari pesanan |
+
+### POST `/public/orders`
+
+Body:
+
+```json
+{
+  "customerName": "Dewi Lestari",
+  "customerPhone": "081211112222",
+  "fulfillmentType": "DELIVERY",
+  "address": "Jl. Pasteur No. 88, Bandung",
+  "scheduledAt": "2026-10-22T10:00:00.000Z",
+  "paymentMethod": "NON_TUNAI",
+  "notes": "Titip ke satpam",
+  "items": [{ "productId": "ck...", "quantity": 2 }]
+}
+```
+
+Aturan:
+
+- Harga dan subtotal dihitung server dari katalog, bukan dari body.
+- `fulfillmentType` `DELIVERY` wajib punya alamat minimal 8 karakter.
+- `scheduledAt` opsional, tidak boleh di masa lalu, maksimal `ORDER_MAX_DAYS_AHEAD`
+  hari ke depan.
+- Ongkos kirim diambil dari `ORDER_DELIVERY_FEE` (bawaan 5000) dan hanya
+  dikenakan untuk `DELIVERY`.
+- Respons berisi `orderNumber` dan `accessToken`; keduanya dipakai membuka
+  halaman status.
+
+Rate limit: `PUBLIC_ORDER_RATE_LIMIT` per IP per `PUBLIC_ORDER_RATE_WINDOW_MS`.
+
+Setelah pesanan dibuat, server mengirim pesan WhatsApp berisi nomor pesanan dan
+tautan status bila `FONNTE_TOKEN` terisi. Pengiriman bersifat best-effort dan
+tidak membatalkan pesanan bila gagal.
+
+### POST `/public/orders/lookup`
+
+Body `{ orderNumber, customerPhone }`. Dipakai pelanggan yang kehilangan tautan
+status (mis. berganti perangkat). Server mencocokkan nomor pesanan dan nomor
+WhatsApp, lalu mengembalikan `{ orderNumber, accessToken }`. Respons `404` bila
+tidak cocok, rate limited per IP. Tidak ada endpoint yang mengembalikan daftar
+pesanan hanya berdasarkan nomor telepon.
+
+### Token akses pesanan
+
+`GET` status, unggah bukti, pesanan ulang, dan langganan memerlukan `?token=`
+yang sama dengan `Order.accessToken`. Bila token salah atau tidak ada, respons
+`404` (tidak membocorkan keberadaan pesanan). `accessToken` tidak pernah
+dikembalikan pada endpoint dashboard.
 
 ## Produk / Layanan
 
@@ -241,9 +298,46 @@ Tidak memerlukan login, dibatasi rate per IP (`PUBLIC_CHAT_RATE_LIMIT` per `PUBL
 
 Data transaksi dan bukti pembayaran tidak pernah dikirim ke model generatif.
 
+## Pesanan (Dashboard)
+
+Satu antrean untuk pesanan `WEB`, `WHATSAPP`, `MANUAL`, dan `LANGGANAN`. Semua endpoint memerlukan sesi. Aturan status ada di `docs/ORDER-FLOW.md`.
+
+| Method | Endpoint | Akses | Keterangan |
+|---|---|---|---|
+| GET | `/orders/summary` | Pengguna terautentikasi | Jumlah per status, pesanan hari ini, bukti menunggu, langganan jatuh tempo |
+| GET | `/orders` | Pengguna terautentikasi | Daftar (`?page`, `?pageSize`, `?status`, `?source`, `?search`, `?date`) |
+| GET | `/orders/:id` | Pengguna terautentikasi | Detail + item, event, bukti, pelanggan, pesan WhatsApp |
+| PATCH | `/orders/:id/status` | Pengguna terautentikasi | Body `{ status, note? }`, hanya `DIKONFIRMASI` atau `DIPROSES` |
+| POST | `/orders/:id/complete` | Pengguna terautentikasi | Body `{ paymentMethod?, notes?, markPaid? }`; membuat transaksi |
+| POST | `/orders/:id/cancel` | Pengguna terautentikasi | Body `{ reason }` minimal 5 karakter |
+| POST | `/orders/:id/repeat` | Pengguna terautentikasi | Salin item menjadi pesanan baru (`MANUAL`) |
+| GET | `/orders/:id/proof` | Pengguna terautentikasi | Berkas bukti bayar pesanan |
+| POST | `/orders/:id/proof/verify` | `OWNER` | Body `{ decision: "VERIFIED" \| "REJECTED", note? }` |
+
+Catatan `complete`:
+
+- `paymentMethod` kosong memakai metode pesanan.
+- Pesanan non-tunai yang belum lunas wajib `markPaid: true` atau bukti terverifikasi.
+- Total dihitung ulang dari katalog, ditambah item `Ongkos kirim` bila ada.
+- Respons `{ order, transaction }`; pesanan menjadi `SELESAI` dan tertaut ke transaksi.
+
+## Pelanggan dan Langganan
+
+| Method | Endpoint | Akses | Keterangan |
+|---|---|---|---|
+| GET | `/customers` | Pengguna terautentikasi | Daftar (`?page`, `?pageSize`, `?search`) + total belanja selesai |
+| GET | `/customers/:id` | Pengguna terautentikasi | Detail, 30 pesanan terakhir, langganan |
+| GET | `/subscriptions` | Pengguna terautentikasi | Semua langganan |
+| POST | `/subscriptions` | Pengguna terautentikasi | Body `{ customerId, productId, quantity?, intervalDays?, nextRunAt?, address?, fulfillmentType?, notes? }` |
+| PATCH | `/subscriptions/:id` | Pengguna terautentikasi | Body `{ isActive?, intervalDays?, nextRunAt? }` |
+| POST | `/subscriptions/:id/run` | Pengguna terautentikasi | Buat pesanan sekarang dan majukan `nextRunAt` |
+
+`Customer` dibuat otomatis dari nomor telepon pada pesanan pertama (web maupun
+WhatsApp). Tidak ada akun pelanggan dengan password.
+
 ## Pesanan WhatsApp (Fonnte)
 
-Bot WhatsApp memakai webhook Fonnte. Pesan masuk dicatat, diklasifikasikan maksudnya, dibalas otomatis memakai konteks depot, dan — bila terdeteksi sebagai pemesanan — dibuat **draf pesanan** yang wajib dikonfirmasi staff. Chat tidak pernah langsung membuat transaksi keuangan.
+Bot WhatsApp memakai webhook Fonnte. Pesan masuk dicatat, diklasifikasikan maksudnya, dibalas otomatis memakai konteks depot, dan bila terdeteksi sebagai pemesanan dibuat **draf pesanan** dengan `source: "WHATSAPP"`. Chat tidak pernah langsung membuat transaksi keuangan. Pesanan WhatsApp memakai tabel dan antrean yang sama dengan pesanan web.
 
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|

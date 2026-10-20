@@ -1,0 +1,907 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+import { env } from '../config/env.js'
+import { jakartaDateKey } from './datetime.js'
+import { ApiError } from './errors.js'
+import {
+  FULFILLMENT_TYPE,
+  ORDER_STATUS,
+  ORDER_STATUS_LABEL,
+  PAYMENT_STATUS,
+  PROOF_VERIFICATION,
+  STAFF_TRANSITIONS,
+} from './order-status.js'
+import { prisma } from './prisma.js'
+import {
+  buildTransactionItems,
+  generateOrderNumber,
+  generateTransactionNumber,
+  sumItems,
+} from './transactions-service.js'
+import { proofAbsolutePath } from './upload.js'
+
+/**
+ * Satu pintu untuk seluruh siklus pesanan: dibuat dari web, WhatsApp, manual,
+ * atau langganan; diproses petugas; lalu menjadi transaksi keuangan.
+ *
+ * Aturan penting:
+ * - Harga selalu diambil dari katalog, bukan dari klien.
+ * - Pesanan tidak pernah langsung menjadi transaksi saat dibuat.
+ * - Pesanan non-tunai hanya boleh diselesaikan setelah bukti terverifikasi,
+ *   atau setelah petugas menyatakan uang sudah diterima.
+ */
+
+export const orderDetailInclude = {
+  items: true,
+  events: { orderBy: { createdAt: 'asc' } },
+  proof: {
+    select: {
+      id: true,
+      originalFileName: true,
+      mimeType: true,
+      fileSize: true,
+      uploadedAt: true,
+      verificationStatus: true,
+      verifiedAt: true,
+      note: true,
+    },
+  },
+  customer: { select: { id: true, name: true, phone: true, address: true } },
+  convertedTransaction: {
+    select: { id: true, transactionNumber: true, totalAmount: true, status: true },
+  },
+  messages: {
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+    select: {
+      id: true,
+      direction: true,
+      body: true,
+      createdAt: true,
+      mediaStorageKey: true,
+    },
+  },
+}
+
+const orderListInclude = {
+  items: { select: { id: true, productNameSnapshot: true, quantity: true, subtotal: true } },
+  proof: { select: { verificationStatus: true } },
+  convertedTransaction: { select: { id: true, transactionNumber: true } },
+}
+
+const publicOrderInclude = {
+  items: true,
+  events: { orderBy: { createdAt: 'asc' } },
+  proof: {
+    select: {
+      id: true,
+      originalFileName: true,
+      uploadedAt: true,
+      verificationStatus: true,
+      note: true,
+    },
+  },
+  convertedTransaction: {
+    select: { transactionNumber: true, totalAmount: true, status: true },
+  },
+}
+
+export function normalizePhone(value) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  if (digits.startsWith('62')) return digits
+  if (digits.startsWith('8')) return `62${digits}`
+  return digits
+}
+
+function parseScheduledAt(value) {
+  if (!value) return null
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    throw ApiError.badRequest('Jadwal pengantaran tidak valid.')
+  }
+
+  const now = Date.now()
+  if (date.getTime() < now - 5 * 60 * 1000) {
+    throw ApiError.unprocessable('Jadwal pengantaran sudah lewat.')
+  }
+
+  if (date.getTime() > now + env.ORDER_MAX_DAYS_AHEAD * 24 * 60 * 60 * 1000) {
+    throw ApiError.unprocessable(
+      `Jadwal pengantaran maksimal ${env.ORDER_MAX_DAYS_AHEAD} hari ke depan.`,
+    )
+  }
+
+  return date
+}
+
+function cleanText(value, max) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  return trimmed.slice(0, max)
+}
+
+/**
+ * Token akses publik tidak boleh ikut ke respons dashboard: operator tidak
+ * membutuhkannya, dan tautan pelanggan hanya boleh beredar lewat pelanggan.
+ */
+function withoutAccessToken(order) {
+  const { accessToken, ...rest } = order
+  return rest
+}
+
+async function upsertCustomer(tx, { name, phone, address }) {
+  return tx.customer.upsert({
+    where: { phone },
+    update: {
+      ...(name ? { name } : {}),
+      ...(address ? { address } : {}),
+    },
+    create: {
+      phone,
+      name: name ?? null,
+      address: address ?? null,
+    },
+  })
+}
+
+export async function createOrder(input) {
+  const {
+    source = 'WEB',
+    customerName,
+    customerPhone,
+    address,
+    notes,
+    items = [],
+    fulfillmentType = FULFILLMENT_TYPE.PICKUP,
+    scheduledAt,
+    paymentMethod = 'TUNAI',
+    createdById = null,
+  } = input
+
+  if (!Array.isArray(items) || items.length === 0) {
+    throw ApiError.unprocessable('Pesanan harus berisi minimal satu layanan.')
+  }
+
+  const phone = normalizePhone(customerPhone)
+  if (phone.length < 9 || phone.length > 15) {
+    throw ApiError.unprocessable('Nomor WhatsApp tidak valid.')
+  }
+
+  if (!Object.values(FULFILLMENT_TYPE).includes(fulfillmentType)) {
+    throw ApiError.badRequest('Jenis penerimaan pesanan tidak dikenal.')
+  }
+
+  if (!['TUNAI', 'NON_TUNAI'].includes(paymentMethod)) {
+    throw ApiError.badRequest('Metode pembayaran tidak dikenal.')
+  }
+
+  const deliveryAddress = cleanText(address, 300)
+  if (fulfillmentType === FULFILLMENT_TYPE.DELIVERY && (!deliveryAddress || deliveryAddress.length < 8)) {
+    throw ApiError.unprocessable(
+      'Alamat pengantaran wajib diisi minimal 8 karakter untuk pesanan antar.',
+    )
+  }
+
+  const preparedItems = await buildTransactionItems(items)
+  const subtotal = sumItems(preparedItems)
+  const deliveryFee =
+    fulfillmentType === FULFILLMENT_TYPE.DELIVERY ? env.ORDER_DELIVERY_FEE : 0
+  const totalAmount = subtotal + deliveryFee
+  const schedule = parseScheduledAt(scheduledAt)
+  const name = cleanText(customerName, 120)
+  const orderNumber = await generateOrderNumber(jakartaDateKey())
+
+  return prisma.$transaction(async (tx) => {
+    const customer = await upsertCustomer(tx, {
+      name,
+      phone,
+      address: deliveryAddress,
+    })
+
+    return tx.order.create({
+      data: {
+        orderNumber,
+        source,
+        status: ORDER_STATUS.BARU,
+        fulfillmentType,
+        customerId: customer.id,
+        customerName: name ?? customer.name ?? null,
+        customerPhone: phone,
+        address: fulfillmentType === FULFILLMENT_TYPE.DELIVERY ? deliveryAddress : null,
+        scheduledAt: schedule,
+        notes: cleanText(notes, 1000),
+        paymentMethod,
+        paymentStatus: PAYMENT_STATUS.BELUM_BAYAR,
+        subtotal,
+        deliveryFee,
+        totalAmount,
+        createdById,
+        items: { create: preparedItems },
+        events: {
+          create: {
+            status: ORDER_STATUS.BARU,
+            note:
+              source === 'WEB'
+                ? 'Pesanan dibuat dari halaman publik'
+                : `Pesanan dibuat (${source})`,
+            actorType: source === 'WEB' ? 'CUSTOMER' : 'SYSTEM',
+          },
+        },
+      },
+      include: orderDetailInclude,
+    })
+  })
+}
+
+export async function getOrderById(id) {
+  const order = await prisma.order.findUnique({
+    where: { id },
+    include: orderDetailInclude,
+  })
+
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  return withoutAccessToken(order)
+}
+
+export async function getOrderForCustomer(orderNumber, token) {
+  if (!orderNumber || !token) {
+    throw ApiError.notFound('Pesanan tidak ditemukan.')
+  }
+
+  const order = await prisma.order.findUnique({
+    where: { orderNumber },
+    include: publicOrderInclude,
+  })
+
+  if (!order || order.accessToken !== token) {
+    throw ApiError.notFound('Pesanan tidak ditemukan atau tautan sudah tidak berlaku.')
+  }
+
+  const { accessToken, ...safe } = order
+  return safe
+}
+
+export async function updateOrderStatus({ orderId, status, note, actor }) {
+  const order = await prisma.order.findUnique({ where: { id: orderId } })
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  if (order.convertedTransactionId) {
+    throw ApiError.conflict('Pesanan sudah menjadi transaksi dan statusnya terkunci.')
+  }
+
+  if (order.status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.conflict('Pesanan sudah dibatalkan.')
+  }
+
+  if (status === ORDER_STATUS.SELESAI) {
+    throw ApiError.unprocessable(
+      'Pesanan diselesaikan lewat tombol "Selesaikan dan buat transaksi" agar tercatat di laporan.',
+    )
+  }
+
+  if (status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.unprocessable(
+      'Gunakan pembatalan pesanan agar alasan pembatalan ikut tercatat.',
+    )
+  }
+
+  const allowed = STAFF_TRANSITIONS[order.status] ?? []
+  if (!allowed.includes(status)) {
+    throw ApiError.unprocessable(
+      `Status tidak dapat diubah dari ${ORDER_STATUS_LABEL[order.status] ?? order.status} ke ${ORDER_STATUS_LABEL[status] ?? status}.`,
+    )
+  }
+
+  const now = new Date()
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.order.update({
+      where: { id: orderId },
+      data: {
+        status,
+        ...(status === ORDER_STATUS.DIKONFIRMASI
+          ? { confirmedAt: now, confirmedById: actor.user.id }
+          : {}),
+      },
+      include: orderDetailInclude,
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status,
+        note: cleanText(note, 300),
+        actorType: 'STAFF',
+        actorId: actor.user.id,
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'ORDER_STATUS_UPDATED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: { from: order.status, to: status },
+      },
+    })
+
+    return withoutAccessToken(updated)
+  })
+}
+
+export async function completeOrder({ orderId, actor, paymentMethod, notes, markPaid = false }) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { items: true },
+  })
+
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  if (order.convertedTransactionId) {
+    throw ApiError.conflict('Pesanan ini sudah menjadi transaksi.')
+  }
+
+  if (order.status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.unprocessable('Pesanan yang dibatalkan tidak dapat diselesaikan.')
+  }
+
+  const method = paymentMethod ?? order.paymentMethod
+  if (!method) {
+    throw ApiError.unprocessable('Tentukan metode pembayaran sebelum menyelesaikan pesanan.')
+  }
+
+  if (!['TUNAI', 'NON_TUNAI'].includes(method)) {
+    throw ApiError.badRequest('Metode pembayaran tidak dikenal.')
+  }
+
+  if (method === 'NON_TUNAI' && order.paymentStatus !== PAYMENT_STATUS.LUNAS && !markPaid) {
+    throw ApiError.unprocessable(
+      'Bukti pembayaran non-tunai belum terverifikasi. Verifikasi bukti terlebih dahulu, atau konfirmasi bahwa pembayaran sudah diterima.',
+    )
+  }
+
+  const usableItems = order.items.filter((item) => item.productId)
+  if (order.items.length === 0 || usableItems.length !== order.items.length) {
+    throw ApiError.unprocessable(
+      'Semua item pesanan harus memakai produk katalog sebelum menjadi transaksi.',
+    )
+  }
+
+  const catalogItems = await buildTransactionItems(
+    usableItems.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+  )
+
+  const feeItem =
+    order.deliveryFee > 0
+      ? [
+          {
+            productId: null,
+            productNameSnapshot: 'Ongkos kirim',
+            unitPriceSnapshot: order.deliveryFee,
+            quantity: 1,
+            subtotal: order.deliveryFee,
+          },
+        ]
+      : []
+
+  const transactionItems = [...catalogItems, ...feeItem]
+  const subtotal = sumItems(catalogItems)
+  const totalAmount = sumItems(transactionItems)
+  const now = new Date()
+  const transactionNumber = await generateTransactionNumber(jakartaDateKey(now))
+  const extraNotes = cleanText(notes, 300)
+
+  return prisma.$transaction(async (tx) => {
+    const transaction = await tx.transaction.create({
+      data: {
+        transactionNumber,
+        transactionAt: now,
+        cashierId: actor.user.id,
+        paymentMethod: method,
+        status: 'SELESAI',
+        totalAmount,
+        notes: `Pesanan ${order.orderNumber}${extraNotes ? ` (${extraNotes})` : ''}`,
+        items: { create: transactionItems },
+      },
+    })
+
+    const updatedOrder = await tx.order.update({
+      where: { id: orderId },
+      data: {
+        status: ORDER_STATUS.SELESAI,
+        paymentMethod: method,
+        paymentStatus: PAYMENT_STATUS.LUNAS,
+        paidAt: order.paidAt ?? now,
+        subtotal,
+        totalAmount,
+        confirmedAt: order.confirmedAt ?? now,
+        confirmedById: order.confirmedById ?? actor.user.id,
+        completedAt: now,
+        convertedTransactionId: transaction.id,
+      },
+      include: orderDetailInclude,
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: ORDER_STATUS.SELESAI,
+        note: `Transaksi ${transactionNumber} dibuat`,
+        actorType: 'STAFF',
+        actorId: actor.user.id,
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'ORDER_COMPLETED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: { transactionNumber, totalAmount, paymentMethod: method },
+      },
+    })
+
+    return { order: withoutAccessToken(updatedOrder), transaction }
+  })
+}
+
+export async function cancelOrder({ orderId, reason, actor }) {
+  const order = await prisma.order.findUnique({ where: { id: orderId } })
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  if (order.convertedTransactionId) {
+    throw ApiError.conflict('Pesanan sudah menjadi transaksi dan tidak dapat dibatalkan.')
+  }
+
+  if (order.status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.conflict('Pesanan sudah dibatalkan.')
+  }
+
+  const cleanReason = cleanText(reason, 300)
+  if (!cleanReason || cleanReason.length < 5) {
+    throw ApiError.unprocessable('Alasan pembatalan minimal 5 karakter.')
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.order.update({
+      where: { id: orderId },
+      data: {
+        status: ORDER_STATUS.DIBATALKAN,
+        cancelReason: cleanReason,
+        cancelledAt: new Date(),
+      },
+      include: orderDetailInclude,
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: ORDER_STATUS.DIBATALKAN,
+        note: cleanReason,
+        actorType: 'STAFF',
+        actorId: actor.user.id,
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'ORDER_CANCELLED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: { reason: cleanReason },
+      },
+    })
+
+    return withoutAccessToken(updated)
+  })
+}
+
+export async function attachOrderProof({ orderId, file }) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { proof: { select: { storageKey: true } } },
+  })
+
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  if (order.status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.unprocessable('Pesanan yang dibatalkan tidak menerima bukti pembayaran.')
+  }
+
+  if (order.convertedTransactionId) {
+    throw ApiError.conflict('Pesanan ini sudah menjadi transaksi.')
+  }
+
+  if (!file) {
+    throw ApiError.badRequest('Berkas bukti pembayaran wajib diunggah.')
+  }
+
+  const storageKey = path.basename(file.path)
+  const previousKey = order.proof?.storageKey ?? null
+
+  const proof = await prisma.$transaction(async (tx) => {
+    const saved = await tx.orderPaymentProof.upsert({
+      where: { orderId },
+      update: {
+        storageKey,
+        originalFileName: file.originalname,
+        mimeType: file.mimetype,
+        fileSize: file.size,
+        uploadedAt: new Date(),
+        verificationStatus: PROOF_VERIFICATION.UNVERIFIED,
+        verifiedAt: null,
+        verifiedById: null,
+        note: null,
+      },
+      create: {
+        orderId,
+        storageKey,
+        originalFileName: file.originalname,
+        mimeType: file.mimetype,
+        fileSize: file.size,
+      },
+    })
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { paymentStatus: PAYMENT_STATUS.MENUNGGU_VERIFIKASI },
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: 'BUKTI_DIUPLOAD',
+        note: 'Bukti pembayaran diunggah pelanggan',
+        actorType: 'CUSTOMER',
+      },
+    })
+
+    return saved
+  })
+
+  if (previousKey && previousKey !== storageKey) {
+    await fs.unlink(proofAbsolutePath(previousKey)).catch(() => {})
+  }
+
+  return proof
+}
+
+export async function verifyOrderProof({ orderId, decision, note, actor }) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { proof: true },
+  })
+
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+  if (!order.proof) throw ApiError.unprocessable('Pesanan ini belum memiliki bukti pembayaran.')
+
+  if (![PROOF_VERIFICATION.VERIFIED, PROOF_VERIFICATION.REJECTED].includes(decision)) {
+    throw ApiError.badRequest('Keputusan verifikasi tidak dikenal.')
+  }
+
+  const now = new Date()
+  const verified = decision === PROOF_VERIFICATION.VERIFIED
+
+  return prisma.$transaction(async (tx) => {
+    await tx.orderPaymentProof.update({
+      where: { orderId },
+      data: {
+        verificationStatus: decision,
+        verifiedAt: now,
+        verifiedById: actor.user.id,
+        note: cleanText(note, 300),
+      },
+    })
+
+    const updatedOrder = await tx.order.update({
+      where: { id: orderId },
+      data: {
+        paymentStatus: verified ? PAYMENT_STATUS.LUNAS : PAYMENT_STATUS.BELUM_BAYAR,
+        paidAt: verified ? now : null,
+      },
+      include: orderDetailInclude,
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: verified ? 'BUKTI_DIVERIFIKASI' : 'BUKTI_DITOLAK',
+        note: cleanText(note, 300),
+        actorType: 'STAFF',
+        actorId: actor.user.id,
+      },
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: verified ? 'ORDER_PROOF_VERIFIED' : 'ORDER_PROOF_REJECTED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: { note: cleanText(note, 300) },
+      },
+    })
+
+    return withoutAccessToken(updatedOrder)
+  })
+}
+
+export async function repeatOrder({ order, source = 'WEB', actor = null }) {
+  const productItems = order.items
+    .filter((item) => item.productId)
+    .map((item) => ({ productId: item.productId, quantity: item.quantity }))
+
+  if (productItems.length === 0) {
+    throw ApiError.unprocessable('Pesanan lama tidak memiliki item katalog untuk diulang.')
+  }
+
+  const created = await createOrder({
+    source,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    address: order.address,
+    notes: order.notes,
+    items: productItems,
+    fulfillmentType: order.fulfillmentType,
+    paymentMethod: order.paymentMethod ?? 'TUNAI',
+    createdById: actor?.user?.id ?? null,
+  })
+
+  await prisma.orderEvent.create({
+    data: {
+      orderId: created.id,
+      status: 'PESANAN_ULANG',
+      note: `Pesanan ulang dari ${order.orderNumber}`,
+      actorType: actor ? 'STAFF' : 'CUSTOMER',
+      actorId: actor?.user?.id ?? null,
+    },
+  })
+
+  return created
+}
+
+export async function createSubscription({
+  customerId,
+  productId,
+  quantity = 1,
+  intervalDays = 7,
+  nextRunAt,
+  address,
+  fulfillmentType = FULFILLMENT_TYPE.DELIVERY,
+  notes,
+}) {
+  const customer = await prisma.customer.findUnique({ where: { id: customerId } })
+  if (!customer) throw ApiError.notFound('Pelanggan tidak ditemukan.')
+
+  const product = await prisma.product.findUnique({ where: { id: productId } })
+  if (!product || !product.isActive) {
+    throw ApiError.unprocessable('Produk langganan tidak tersedia.')
+  }
+
+  const qty = Number(quantity)
+  if (!Number.isInteger(qty) || qty < 1 || qty > 999) {
+    throw ApiError.unprocessable('Jumlah langganan tidak valid.')
+  }
+
+  const interval = Number(intervalDays)
+  if (!Number.isInteger(interval) || interval < 1 || interval > 90) {
+    throw ApiError.unprocessable('Interval langganan harus 1 sampai 90 hari.')
+  }
+
+  if (!Object.values(FULFILLMENT_TYPE).includes(fulfillmentType)) {
+    throw ApiError.badRequest('Jenis penerimaan langganan tidak dikenal.')
+  }
+
+  const firstRun = nextRunAt ? new Date(nextRunAt) : new Date(Date.now() + interval * 86400000)
+  if (Number.isNaN(firstRun.getTime())) {
+    throw ApiError.badRequest('Jadwal langganan tidak valid.')
+  }
+
+  return prisma.subscription.create({
+    data: {
+      customerId,
+      productId,
+      quantity: qty,
+      intervalDays: interval,
+      nextRunAt: firstRun,
+      address: cleanText(address, 300) ?? customer.address ?? null,
+      fulfillmentType,
+      notes: cleanText(notes, 300),
+    },
+    include: {
+      customer: { select: { id: true, name: true, phone: true } },
+      product: { select: { id: true, name: true, price: true } },
+    },
+  })
+}
+
+export async function runSubscription({ subscriptionId, actor }) {
+  const subscription = await prisma.subscription.findUnique({
+    where: { id: subscriptionId },
+    include: { customer: true, product: true },
+  })
+
+  if (!subscription) throw ApiError.notFound('Langganan tidak ditemukan.')
+  if (!subscription.isActive) throw ApiError.unprocessable('Langganan sedang nonaktif.')
+
+  const order = await createOrder({
+    source: 'LANGGANAN',
+    customerName: subscription.customer.name,
+    customerPhone: subscription.customer.phone,
+    address: subscription.address ?? subscription.customer.address,
+    fulfillmentType: subscription.fulfillmentType,
+    notes: subscription.notes,
+    paymentMethod: 'TUNAI',
+    items: [{ productId: subscription.productId, quantity: subscription.quantity }],
+  })
+
+  const base = subscription.nextRunAt.getTime() > Date.now() ? subscription.nextRunAt : new Date()
+  const next = new Date(base.getTime() + subscription.intervalDays * 86400000)
+
+  const updated = await prisma.subscription.update({
+    where: { id: subscription.id },
+    data: { nextRunAt: next },
+    include: {
+      customer: { select: { id: true, name: true, phone: true } },
+      product: { select: { id: true, name: true, price: true } },
+    },
+  })
+
+  if (actor?.user?.id) {
+    await prisma.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'SUBSCRIPTION_ORDER_CREATED',
+        entityType: 'Subscription',
+        entityId: subscription.id,
+        metadata: { orderNumber: order.orderNumber },
+      },
+    })
+  }
+
+  return { subscription: updated, order }
+}
+
+export async function listCustomers({ page = 1, pageSize = 20, search }) {
+  const where = search
+    ? {
+        OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search } },
+        ],
+      }
+    : {}
+
+  const [customers, total] = await Promise.all([
+    prisma.customer.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: {
+        _count: { select: { orders: true, subscriptions: true } },
+        orders: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            totalAmount: true,
+            createdAt: true,
+          },
+        },
+      },
+    }),
+    prisma.customer.count({ where }),
+  ])
+
+  const ids = customers.map((customer) => customer.id)
+  const totals = ids.length
+    ? await prisma.order.groupBy({
+        by: ['customerId'],
+        where: { customerId: { in: ids }, status: ORDER_STATUS.SELESAI },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      })
+    : []
+
+  const totalMap = new Map(
+    totals.map((row) => [
+      row.customerId,
+      { spent: row._sum.totalAmount ?? 0, completedOrders: row._count._all },
+    ]),
+  )
+
+  return {
+    items: customers.map((customer) => ({
+      ...customer,
+      lastOrder: customer.orders[0] ?? null,
+      totalSpent: totalMap.get(customer.id)?.spent ?? 0,
+      completedOrders: totalMap.get(customer.id)?.completedOrders ?? 0,
+    })),
+    meta: {
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    },
+  }
+}
+
+export async function getCustomerDetail(id) {
+  const customer = await prisma.customer.findUnique({
+    where: { id },
+    include: {
+      orders: {
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+        include: { items: true, convertedTransaction: { select: { transactionNumber: true } } },
+      },
+      subscriptions: {
+        orderBy: { createdAt: 'desc' },
+        include: { product: { select: { id: true, name: true, price: true } } },
+      },
+    },
+  })
+
+  if (!customer) throw ApiError.notFound('Pelanggan tidak ditemukan.')
+
+  return customer
+}
+
+export async function listOrders({ page = 1, pageSize = 10, status, source, search, date }) {
+  const where = {
+    ...(status ? { status } : {}),
+    ...(source ? { source } : {}),
+    ...(date
+      ? {
+          createdAt: {
+            gte: new Date(`${date}T00:00:00+07:00`),
+            lt: new Date(`${date}T23:59:59.999+07:00`),
+          },
+        }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { orderNumber: { contains: search.toUpperCase() } },
+            { customerName: { contains: search, mode: 'insensitive' } },
+            { customerPhone: { contains: search } },
+          ],
+        }
+      : {}),
+  }
+
+  const [items, total, counts] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      include: orderListInclude,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    prisma.order.count({ where }),
+    prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
+  ])
+
+  return {
+    items: items.map(withoutAccessToken),
+    meta: {
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    },
+    counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
+  }
+}

@@ -220,11 +220,21 @@ async function createDraftOrder({ message, sender, contactName }) {
     ? items.reduce((sum, item) => sum + item.subtotal, 0)
     : null
 
+  // Satu identitas pelanggan per nomor telepon, agar pesanan WhatsApp ikut
+  // muncul pada riwayat pelanggan dan bisa dipesan ulang dari dashboard.
+  const phone = normalizePhone(sender)
+  const customer = await prisma.customer.upsert({
+    where: { phone },
+    update: { ...(contactName ? { name: contactName } : {}) },
+    create: { phone, name: contactName || null, address: draft.address ?? null },
+  })
+
   const order = await prisma.order.create({
     data: {
       orderNumber,
       source: 'WHATSAPP',
       status: 'BARU',
+      customerId: customer.id,
       customerName: contactName || null,
       customerPhone: sender,
       address: draft.address,
@@ -232,6 +242,13 @@ async function createDraftOrder({ message, sender, contactName }) {
       paymentMethod: draft.paymentMethod,
       totalAmount,
       items: items.length ? { create: items } : undefined,
+      events: {
+        create: {
+          status: 'BARU',
+          note: 'Pesanan dibuat otomatis dari WhatsApp',
+          actorType: 'SYSTEM',
+        },
+      },
     },
   })
 

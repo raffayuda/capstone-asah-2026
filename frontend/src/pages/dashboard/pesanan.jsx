@@ -1,12 +1,16 @@
-import { Inbox, Search } from 'lucide-react'
+import { Inbox, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 
 import { PageHeader } from '@/components/page-header'
 import { Pagination } from '@/components/pagination'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
-import { OrderStatusBadge } from '@/components/status-badges'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import {
+  FulfillmentBadge,
+  OrderSourceBadge,
+  OrderStatusBadge,
+  PaymentStatusBadge,
+} from '@/components/status-badges'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -27,39 +31,48 @@ import {
 } from '@/components/ui/table'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, pickItems } from '@/lib/api'
-import { ORDER_STATUSES } from '@/lib/constants'
+import { ORDER_SOURCES } from '@/lib/constants'
 import { formatDateTime, formatRupiah } from '@/lib/format'
-import { PesananDetail } from '@/pages/dashboard/pesanan-detail'
+import { cn } from '@/lib/utils'
 
 const PAGE_SIZE = 10
 
+const TABS = [
+  { value: '', label: 'Semua' },
+  { value: 'BARU', label: 'Baru' },
+  { value: 'DIKONFIRMASI', label: 'Dikonfirmasi' },
+  { value: 'DIPROSES', label: 'Diproses' },
+  { value: 'SELESAI', label: 'Selesai' },
+  { value: 'DIBATALKAN', label: 'Dibatalkan' },
+]
+
 export function Pesanan() {
+  const navigate = useNavigate()
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
+  const [source, setSource] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState(null)
-  const [detailOpen, setDetailOpen] = useState(false)
-
-  const statusResource = useApiResource(({ signal }) =>
-    api.get(endpoints.whatsappStatus, { signal }),
-  )
 
   const orders = useApiResource(
     ({ signal }) =>
-      api.get(endpoints.whatsappOrders, {
+      api.get(endpoints.orders, {
         signal,
-        params: { page, pageSize: PAGE_SIZE, status: status || undefined, search: search || undefined },
+        params: {
+          page,
+          pageSize: PAGE_SIZE,
+          status: status || undefined,
+          source: source || undefined,
+          search: search || undefined,
+        },
       }),
-    [page, status, search],
+    [page, status, source, search],
   )
 
-  const products = useApiResource(({ signal }) => api.get(endpoints.products, { signal }))
-
-  const items = pickItems(orders.data)
+  const items = pickItems(orders.data) ?? []
   const meta = orders.data?.data?.meta ?? { total: 0, pageSize: PAGE_SIZE, page: 1 }
-  const statusInfo = statusResource.data?.data ?? null
-  const productList = pickItems(products.data)
+  const counts = orders.data?.data?.counts ?? {}
+  const totalAll = Object.values(counts).reduce((sum, value) => sum + value, 0)
 
   function handleSearch(event) {
     event.preventDefault()
@@ -67,51 +80,56 @@ export function Pesanan() {
     setSearch(searchInput.trim())
   }
 
-  function handleStatusChange(value) {
-    setStatus(value === 'ALL' ? '' : value)
+  function changeTab(value) {
+    setStatus(value)
     setPage(1)
-  }
-
-  function openDetail(order) {
-    setSelectedId(order.id)
-    setDetailOpen(true)
   }
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Pesanan WhatsApp"
-        description="Pesanan yang masuk dari chat WhatsApp. Periksa lalu jadikan transaksi."
+        title="Pesanan"
+        description="Satu antrean untuk pesanan web, WhatsApp, dan langganan. Selesaikan pesanan untuk membuat transaksi."
         actions={
-          statusInfo ? (
-            <Badge variant={statusInfo.botEnabled ? 'success' : 'warning'}>
-              {statusInfo.botEnabled ? 'Bot aktif' : 'Bot tidak aktif'}
-            </Badge>
-          ) : null
+          <Button variant="outline" size="sm" onClick={orders.reload}>
+            <RefreshCw aria-hidden="true" />
+            Muat ulang
+          </Button>
         }
       />
 
-      {statusInfo && !statusInfo.configured && (
-        <Alert variant="warning">
-          <AlertTitle>WhatsApp belum tersambung</AlertTitle>
-          <AlertDescription>
-            Isi <code className="font-mono">FONNTE_TOKEN</code> dan{' '}
-            <code className="font-mono">WA_WEBHOOK_SECRET</code> pada environment backend,
-            lalu daftarkan URL webhook di dashboard Fonnte. Selama belum diisi, pesan
-            WhatsApp tidak akan masuk ke sini.
-          </AlertDescription>
-        </Alert>
-      )}
+      <div className="flex flex-wrap gap-1.5">
+        {TABS.map((tab) => {
+          const count = tab.value ? (counts[tab.value] ?? 0) : totalAll
+          const active = status === tab.value
 
-      {statusInfo?.configured && !statusInfo.botEnabled && (
-        <Alert variant="info">
-          <AlertTitle>Bot belum diaktifkan</AlertTitle>
-          <AlertDescription>
-            Set <code className="font-mono">WA_BOT_ENABLED=true</code> agar pesan dibalas
-            otomatis. Pesan yang masuk tetap tercatat meski bot nonaktif.
-          </AlertDescription>
-        </Alert>
-      )}
+          return (
+            <button
+              key={tab.value || 'all'}
+              type="button"
+              onClick={() => changeTab(tab.value)}
+              className={cn(
+                'inline-flex h-9 items-center gap-2 border px-3 text-[12px] font-medium transition-colors',
+                active
+                  ? 'border-ink bg-ink text-white'
+                  : 'border-line bg-white text-ink-soft hover:border-line-strong hover:bg-mist',
+              )}
+            >
+              {tab.label}
+              {count > 0 ? (
+                <span
+                  className={cn(
+                    'font-mono text-[10px]',
+                    active ? 'text-white/70' : 'text-muted',
+                  )}
+                >
+                  {count}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
+      </div>
 
       <Card>
         <CardContent className="space-y-4 p-0">
@@ -120,7 +138,7 @@ export function Pesanan() {
               <Input
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Cari nomor pesanan, nama, atau nomor WA"
+                placeholder="Cari nomor pesanan, nama, atau WhatsApp"
                 aria-label="Cari pesanan"
               />
               <Button type="submit" variant="outline" aria-label="Cari">
@@ -128,20 +146,28 @@ export function Pesanan() {
               </Button>
             </form>
 
-            <div className="w-full sm:w-48">
-              <Select value={status || 'ALL'} onValueChange={handleStatusChange}>
-                <SelectTrigger aria-label="Filter status pesanan">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">Semua status</SelectItem>
-                  {ORDER_STATUSES.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="flex flex-wrap gap-2">
+              <div className="w-full sm:w-40">
+                <Select
+                  value={source || 'ALL'}
+                  onValueChange={(value) => {
+                    setSource(value === 'ALL' ? '' : value)
+                    setPage(1)
+                  }}
+                >
+                  <SelectTrigger aria-label="Filter sumber pesanan">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Semua sumber</SelectItem>
+                    {ORDER_SOURCES.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
 
@@ -155,8 +181,15 @@ export function Pesanan() {
               <div className="p-4">
                 <EmptyState
                   icon={Inbox}
-                  title="Belum ada pesanan"
-                  description="Pesanan dari WhatsApp akan muncul di sini setelah bot tersambung."
+                  title="Belum ada pesanan di filter ini"
+                  description="Pesanan dari halaman publik, WhatsApp, dan langganan akan tampil di sini. Buka halaman pesan publik untuk mencoba alurnya."
+                  action={
+                    <Button variant="outline" size="sm" asChild>
+                      <a href="/pesan" target="_blank" rel="noreferrer">
+                        Buka halaman pesan
+                      </a>
+                    </Button>
+                  }
                 />
               </div>
             }
@@ -167,7 +200,7 @@ export function Pesanan() {
                   <TableRow>
                     <TableHead>Pesanan</TableHead>
                     <TableHead>Pelanggan</TableHead>
-                    <TableHead>Item</TableHead>
+                    <TableHead className="hidden lg:table-cell">Penerimaan</TableHead>
                     <TableHead>Total</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Aksi</TableHead>
@@ -175,33 +208,75 @@ export function Pesanan() {
                 </TableHeader>
                 <TableBody>
                   {items.map((order) => (
-                    <TableRow key={order.id}>
+                    <TableRow
+                      key={order.id}
+                      className="cursor-pointer"
+                      onClick={() => navigate(`/dashboard/pesanan/${order.id}`)}
+                    >
                       <TableCell>
-                        <p className="font-mono text-xs font-medium text-slate-800">
+                        <p className="font-mono text-[11.5px] font-medium text-ink">
                           {order.orderNumber}
                         </p>
-                        <p className="text-xs text-slate-400">
+                        <p className="mt-1 text-[11px] text-muted">
                           {formatDateTime(order.createdAt)}
                         </p>
+                        <div className="mt-1.5">
+                          <OrderSourceBadge source={order.source} />
+                        </div>
                       </TableCell>
+
                       <TableCell>
-                        <p className="text-sm font-medium text-slate-800">
+                        <p className="text-[13px] font-medium text-ink">
                           {order.customerName || 'Tanpa nama'}
                         </p>
-                        <p className="text-xs text-slate-500">{order.customerPhone}</p>
+                        <p className="text-[11.5px] text-muted">{order.customerPhone}</p>
+                        {order.proof &&
+                        order.proof.verificationStatus === 'UNVERIFIED' &&
+                        order.status !== 'SELESAI' &&
+                        order.status !== 'DIBATALKAN' ? (
+                          <p className="mt-1 text-[10.5px] font-medium text-amber-700">
+                            Bukti bayar perlu dicek
+                          </p>
+                        ) : null}
                       </TableCell>
-                      <TableCell className="text-sm text-slate-600">
-                        {order.items.length} item
+
+                      <TableCell className="hidden lg:table-cell">
+                        <FulfillmentBadge type={order.fulfillmentType} />
+                        <p className="mt-1.5 text-[11px] text-muted">
+                          {order.scheduledAt
+                            ? formatDateTime(order.scheduledAt)
+                            : order.fulfillmentType === 'DELIVERY'
+                              ? 'Secepatnya'
+                              : 'Datang ke depot'}
+                        </p>
                       </TableCell>
-                      <TableCell className="text-sm text-slate-700">
-                        {order.totalAmount === null ? '—' : formatRupiah(order.totalAmount)}
+
+                      <TableCell>
+                        <span className="font-mono text-[12px] tabular-nums text-ink">
+                          {order.totalAmount === null ? '-' : formatRupiah(order.totalAmount)}
+                        </span>
+                        <div className="mt-1.5">
+                          <PaymentStatusBadge status={order.paymentStatus} />
+                        </div>
                       </TableCell>
+
                       <TableCell>
                         <OrderStatusBadge status={order.status} />
+                        <p className="mt-1.5 text-[11px] text-muted">
+                          {order.items.length} layanan
+                        </p>
                       </TableCell>
+
                       <TableCell className="text-right">
-                        <Button size="sm" variant="outline" onClick={() => openDetail(order)}>
-                          Detail
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            navigate(`/dashboard/pesanan/${order.id}`)
+                          }}
+                        >
+                          Buka
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -219,14 +294,6 @@ export function Pesanan() {
           </AsyncBoundary>
         </CardContent>
       </Card>
-
-      <PesananDetail
-        orderId={selectedId}
-        open={detailOpen}
-        onOpenChange={setDetailOpen}
-        onChanged={orders.reload}
-        products={productList}
-      />
     </div>
   )
 }

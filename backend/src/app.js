@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './lib/errors.js'
 import aiRoutes from './modules/ai.routes.js'
 import depotProfileRoutes from './modules/depot-profile.routes.js'
 import faqRoutes from './modules/faq.routes.js'
+import ordersRoutes from './modules/orders.routes.js'
 import productsRoutes from './modules/products.routes.js'
 import publicRoutes from './modules/public.routes.js'
 import reportsRoutes from './modules/reports.routes.js'
@@ -46,6 +47,7 @@ export function createApp() {
   app.use('/api/public', publicRoutes)
   app.use('/api', aiRoutes)
   app.use('/api', whatsappRoutes)
+  app.use('/api', ordersRoutes)
   app.use('/api', productsRoutes)
   app.use('/api', transactionsRoutes)
   app.use('/api', reportsRoutes)

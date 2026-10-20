@@ -72,6 +72,7 @@ before(async () => {
 beforeEach(async () => {
   await prisma.transaction.deleteMany({ where: { cashierId: accounts.staff.id } })
   await prisma.transaction.deleteMany({ where: { cashierId: accounts.owner.id } })
+  await prisma.subscription.deleteMany()
   await prisma.product.deleteMany()
   await prisma.product.createMany({
     data: [

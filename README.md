@@ -65,6 +65,15 @@ diklasifikasikan dahulu sebelum dikirim ke model generatif.
 | Area | Status |
 |---|---|
 | Halaman publik (beranda, layanan, tentang, FAQ) | Selesai, membaca data dari API |
+| Pesanan online publik (ambil di depot / diantar) | Selesai, token status tanpa akun |
+| Status pesanan publik, unggah bukti bayar, pesan ulang | Selesai |
+| Lacak pesanan: daftar di perangkat + cari nomor pesanan dan WhatsApp | Selesai |
+| Notifikasi WhatsApp otomatis saat pesanan dibuat dan status berubah | Selesai, aktif bila `FONNTE_TOKEN` terisi |
+| Antrean pesanan dashboard (web, WhatsApp, langganan) | Selesai, satu alur status |
+| Pengantaran: alamat, jadwal, ongkos kirim tetap | Selesai, ongkir dari server |
+| Bukti bayar pesanan + verifikasi owner sebelum selesai | Selesai |
+| Pelanggan otomatis dari nomor WhatsApp + riwayat | Selesai |
+| Langganan rutin (7/14/30 hari) + buat pesanan saat jatuh tempo | Selesai, tanpa scheduler otomatis |
 | Login dan pembatasan role | Selesai |
 | Ringkasan operasional | Selesai |
 | Transaksi: buat, daftar, filter, detail, pembatalan | Selesai |
@@ -72,17 +81,17 @@ diklasifikasikan dahulu sebelum dikirim ke model generatif.
 | Laporan harian/mingguan/rentang | Selesai |
 | Manajemen produk, informasi depot, FAQ, pengguna | Selesai |
 | Ekspor CSV | Tombol tampil nonaktif, belum dibuat |
-| Layanan klasifikasi pesan (FastAPI, tahap pra-generatif) | Selesai — lihat `services/message-classifier/` |
+| Layanan klasifikasi pesan (FastAPI, tahap pra-generatif) | Selesai, lihat `services/message-classifier/` |
 | Chatbot asisten (OpenRouter) dashboard + publik | Selesai, aktif bila `OPENROUTER_API_KEY` diisi |
 | Pengaturan model AI (owner, ganti model tanpa restart) | Selesai |
-| Pesanan WhatsApp (Fonnte) → draf pesanan di dashboard | Selesai — panduan: `docs/WHATSAPP-SETUP.md` |
-| Pemesanan online dan notifikasi WhatsApp keluar | Di luar scope, menunggu persetujuan pemilik depot |
+| Pesanan WhatsApp (Fonnte) → satu antrean dengan web | Selesai, panduan: `docs/WHATSAPP-SETUP.md` |
 | Database PostgreSQL + Prisma | Selesai |
 | Autentikasi Better Auth (sesi, cookie httpOnly, rate limit) | Selesai |
 
 ## Dokumentasi
 
 - Instalasi dan konfigurasi: `backend/README.md`
+- Alur pesanan dan aturan status: `docs/ORDER-FLOW.md`
 - Kontrak API: `docs/API.md`
 - Menyambungkan WhatsApp (Fonnte): `docs/WHATSAPP-SETUP.md`
 - Deploy ke Vercel: `docs/DEPLOY-VERCEL.md`
@@ -92,6 +101,8 @@ diklasifikasikan dahulu sebelum dikirim ke model generatif.
 1. Transaksi dicatat oleh beberapa petugas, dan setiap petugas hanya dapat melihat transaksinya sendiri. Owner melihat semuanya.
 2. Login memakai email, bukan username. Field `username` tetap disimpan untuk keperluan internal.
 3. Pembayaran non-tunai memerlukan verifikasi manual oleh owner, dan status verifikasi terpisah dari status transaksi.
-4. Website hanya menampilkan informasi depot, belum menerima pesanan online.
+4. Website menerima pesanan online sebagai permintaan, bukan penjualan langsung. Petugas tetap mengonfirmasi stok, harga, dan jadwal sebelum pesanan menjadi transaksi.
 5. Harga pada data contoh hanya contoh dan akan diisi pemilik depot melalui UI.
 6. Penyimpanan bukti pembayaran sementara memakai folder privat di server; object storage jangka panjang belum ditentukan.
+7. Ongkos kirim memakai tarif tetap per pesanan (`ORDER_DELIVERY_FEE`, bawaan Rp5.000), belum berbasis jarak.
+8. Pelanggan tidak membuat akun. Halaman status memakai tautan bertoken, dan identitas pelanggan diambil dari nomor WhatsApp.

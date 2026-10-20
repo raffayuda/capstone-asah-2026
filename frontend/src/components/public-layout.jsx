@@ -1,195 +1,338 @@
-import { Droplets, Instagram, LogIn, MapPin, Menu, Phone, X } from 'lucide-react'
-import { useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
+import {
+  ArrowUpRight,
+  Droplets,
+  Instagram,
+  MapPin,
+  Menu,
+  Phone,
+  X,
+} from 'lucide-react'
+import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 
-import { api, endpoints } from '@/lib/api'
-import { useApiResource } from '@/hooks/useApiResource'
 import { PublicChatWidget } from '@/components/public-chat-widget'
+import { useApiResource } from '@/hooks/useApiResource'
+import { api, endpoints } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
 const navItems = [
   { to: '/', label: 'Beranda' },
   { to: '/layanan', label: 'Layanan' },
+  { to: '/pesan', label: 'Pesan' },
   { to: '/tentang-kami', label: 'Tentang Kami' },
   { to: '/faq', label: 'FAQ' },
   { to: '/chatbot', label: 'Tanya Asisten' },
 ]
 
-function navClass({ isActive }) {
-  return [
-    'text-[13px] font-medium transition-colors',
-    isActive ? 'text-brand-700' : 'text-[#405b6c] hover:text-brand-600',
-  ].join(' ')
+function BrandMark({ name, compact = false }) {
+  return (
+    <span className="flex items-center gap-3">
+      <span
+        className={cn(
+          'grid shrink-0 place-items-center bg-ink text-white',
+          compact ? 'size-8' : 'size-9',
+        )}
+      >
+        <Droplets className="size-[18px]" strokeWidth={1.6} aria-hidden="true" />
+      </span>
+      <span className="min-w-0 leading-none">
+        <span
+          className={cn(
+            'block truncate font-display font-medium tracking-[-0.02em] text-ink',
+            compact ? 'text-[16px]' : 'text-[17px]',
+          )}
+        >
+          {name}
+        </span>
+        <span className="label-mono mt-1.5 block text-[8.5px] text-muted">
+          Depot air minum
+        </span>
+      </span>
+    </span>
+  )
 }
 
 export function PublicLayout() {
   const [open, setOpen] = useState(false)
   const location = useLocation()
+
   const { data: profileResponse } = useApiResource(({ signal }) =>
     api.get(endpoints.publicProfile, { signal }),
   )
+
   const profile = profileResponse?.data ?? null
+  const depotName = profile?.name || 'Tirta Mandiri'
+  const year = new Date().getFullYear()
+
+  const contactRows = [
+    {
+      icon: MapPin,
+      label: 'Alamat',
+      value: profile?.address,
+      href: profile?.address
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(profile.address)}`
+        : null,
+    },
+    {
+      icon: Phone,
+      label: 'Telepon',
+      value: profile?.phone,
+      href: profile?.phone ? `tel:${profile.phone}` : null,
+    },
+    {
+      icon: Instagram,
+      label: 'Instagram',
+      value: profile?.instagram,
+      href: profile?.instagram
+        ? `https://instagram.com/${String(profile.instagram).replace(/^@/, '')}`
+        : null,
+    },
+  ].filter((row) => Boolean(row.value))
 
   return (
-    <MotionConfig reducedMotion="user" transition={{ duration: 0.24, ease: [0.22, 0.8, 0.2, 1] }}>
-    <div className="public-shell flex min-h-svh flex-col bg-[#fafdfd]">
-      <header className="sticky top-0 z-40 border-b border-[#dce9ea] bg-[#fafdfd]/95 backdrop-blur">
-        <div className="site-container flex h-[76px] items-center justify-between gap-4">
-          <motion.div whileHover={{ scale: 1.025 }} whileTap={{ scale: 0.97 }}>
-          <Link to="/" className="flex items-center gap-2">
-            <span className="flex size-9 items-center justify-center rounded-full bg-[#0f2942] text-white">
-              <Droplets className="size-5" aria-hidden="true" />
-            </span>
-            <span className="leading-tight">
-              <span className="block font-editorial text-xl font-medium tracking-tight text-[#0f2942]">
-                {profile?.name || 'Tirta Mandiri'}
-              </span>
-              <span className="mt-1 block text-[9px] font-semibold tracking-[.14em] text-[#627b8a] uppercase">Depot Air Minum</span>
-            </span>
-          </Link>
-          </motion.div>
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ duration: 0.28, ease: [0.22, 0.8, 0.2, 1] }}
+    >
+      <div className="public-shell flex min-h-svh flex-col bg-paper">
+        <a
+          href="#konten-utama"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-sm focus:text-white"
+        >
+          Lewati ke konten
+        </a>
 
-          <nav className="hidden items-center gap-8 md:flex">
-            {navItems.map((item) => (
-              <motion.div key={item.to} whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }}>
-              <NavLink key={item.to} to={item.to} className={navClass} end={item.to === '/'}>
-                {item.label}
-              </NavLink>
-              </motion.div>
-            ))}
-          </nav>
-
-          <div className="flex items-center gap-2">
-            <Link to="/login" className="hidden sm:block">
-              <span className="inline-flex h-10 items-center gap-2 rounded-full border border-[#cbdcde] px-5 text-xs font-semibold text-[#0f2942] transition-all hover:bg-brand-50 active:scale-[.98]">
-                <LogIn className="size-4" aria-hidden="true" />
-                Login
-              </span>
-            </Link>
-            <motion.button
-              type="button"
-              onClick={() => setOpen((value) => !value)}
-              whileTap={{ scale: 0.9, rotate: 8 }}
-              className="inline-flex size-10 items-center justify-center rounded-full border border-[#dce9ea] text-[#405b6c] md:hidden"
-              aria-expanded={open}
-              aria-label="Buka menu navigasi"
+        <header className="sticky top-0 z-40 border-b border-line bg-paper/85 backdrop-blur-md">
+          <div className="site-container flex h-[68px] items-center justify-between gap-6">
+            <Link
+              to="/"
+              aria-label={`${depotName}, kembali ke beranda`}
+              className="shrink-0 transition-opacity hover:opacity-80"
             >
-              {open ? (
-                <X className="size-5" aria-hidden="true" />
-              ) : (
-                <Menu className="size-5" aria-hidden="true" />
-              )}
-            </motion.button>
-          </div>
-        </div>
+              <BrandMark name={depotName} />
+            </Link>
 
-        <AnimatePresence initial={false}>
-        {open && (
-          <motion.nav initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22 }} className="overflow-hidden border-t border-[#dce9ea] bg-[#fafdfd] md:hidden">
-            <div className="site-container flex flex-col py-2">
+            <nav
+              aria-label="Navigasi utama"
+              className="hidden items-center gap-7 lg:flex"
+            >
               {navItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={item.to === '/'}
-                  onClick={() => setOpen(false)}
                   className={({ isActive }) =>
-                    `rounded-lg px-2 py-2.5 ${navClass({ isActive })}`
+                    cn(
+                      'relative py-1 text-[13px] font-medium transition-colors',
+                      isActive ? 'text-ink' : 'text-muted hover:text-ink',
+                    )
                   }
                 >
-                  {item.label}
+                  {({ isActive }) => (
+                    <>
+                      {item.label}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute inset-x-0 -bottom-1 h-px transition-colors',
+                          isActive ? 'bg-accent' : 'bg-transparent',
+                        )}
+                      />
+                    </>
+                  )}
                 </NavLink>
               ))}
+            </nav>
+
+            <div className="flex items-center gap-2">
+              <Link
+                to="/pesanan"
+                className="hidden text-[12px] font-medium text-muted transition-colors hover:text-ink xl:inline-flex"
+              >
+                Lacak pesanan
+              </Link>
+
               <Link
                 to="/login"
-                onClick={() => setOpen(false)}
-                className="mt-1 rounded-lg bg-brand-50 px-3 py-2.5 text-center text-sm font-medium text-brand-700"
+                className="hidden h-9 items-center gap-1.5 border border-line-strong px-4 text-[12px] font-semibold tracking-[0.02em] text-ink transition-colors hover:border-ink hover:bg-mist sm:inline-flex"
               >
                 Login
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
+
+              <button
+                type="button"
+                onClick={() => setOpen((value) => !value)}
+                className="grid size-9 place-items-center border border-line-strong text-ink transition-colors hover:bg-mist lg:hidden"
+                aria-expanded={open}
+                aria-controls="menu-publik"
+                aria-label={open ? 'Tutup menu navigasi' : 'Buka menu navigasi'}
+              >
+                {open ? (
+                  <X className="size-[18px]" aria-hidden="true" />
+                ) : (
+                  <Menu className="size-[18px]" aria-hidden="true" />
+                )}
+              </button>
             </div>
-          </motion.nav>
-        )}
+          </div>
+
+          <AnimatePresence initial={false}>
+            {open ? (
+              <motion.nav
+                id="menu-publik"
+                aria-label="Navigasi seluler"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.24, ease: 'easeOut' }}
+                className="overflow-hidden border-t border-line bg-paper lg:hidden"
+              >
+                <div className="site-container flex flex-col py-3">
+                  {navItems.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.to === '/'}
+                      onClick={() => setOpen(false)}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center justify-between border-b border-line/70 py-3 text-[15px]',
+                          isActive ? 'text-ink' : 'text-muted',
+                        )
+                      }
+                    >
+                      {item.label}
+                      <ArrowUpRight
+                        className="size-4 text-line-strong"
+                        aria-hidden="true"
+                      />
+                    </NavLink>
+                  ))}
+                  <Link
+                    to="/pesanan"
+                    onClick={() => setOpen(false)}
+                    className="mt-2 flex items-center justify-between border-b border-line/70 py-3 text-[15px] text-muted"
+                  >
+                    Lacak pesanan
+                    <ArrowUpRight className="size-4 text-line-strong" aria-hidden="true" />
+                  </Link>
+                  <Link
+                    to="/login"
+                    onClick={() => setOpen(false)}
+                    className="mt-4 inline-flex h-11 items-center justify-center bg-ink text-[13px] font-semibold text-white"
+                  >
+                    Login panel depot
+                  </Link>
+                </div>
+              </motion.nav>
+            ) : null}
+          </AnimatePresence>
+        </header>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.main
+            id="konten-utama"
+            key={location.pathname}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="flex-1"
+          >
+            <Outlet />
+          </motion.main>
         </AnimatePresence>
-      </header>
 
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.main
-          key={location.pathname}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.28, ease: 'easeOut' }}
-          className="flex-1"
-        >
-          <Outlet />
-        </motion.main>
-      </AnimatePresence>
+        <footer className="border-t border-line bg-paper">
+          <div className="site-container py-14">
+            <div className="grid gap-10 md:grid-cols-12 md:gap-8">
+              <div className="md:col-span-5">
+                <BrandMark name={depotName} compact />
+                <p className="mt-5 max-w-[36ch] text-[13.5px] leading-6 text-muted">
+                  {profile?.description ||
+                    'Informasi depot belum dilengkapi oleh pemilik. Hubungi depot untuk detail layanan dan ketersediaan.'}
+                </p>
+              </div>
 
-      <footer className="border-t border-[#dce9ea] bg-white">
-        <div className="site-container grid gap-8 py-10 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-3 sm:col-span-2">
-            <div className="flex items-center gap-2">
-              <span className="flex size-9 items-center justify-center rounded-full bg-[#0f2942] text-white">
-                <Droplets className="size-5" aria-hidden="true" />
-              </span>
-              <span className="leading-tight">
-                <span className="block font-editorial text-lg font-medium text-[#0f2942]">
-                  {profile?.name || 'Tirta Mandiri'}
-                </span>
-                <span className="block text-xs text-slate-500">Depot Air Minum</span>
-              </span>
+              <nav aria-label="Navigasi footer" className="md:col-span-3">
+                <p className="label-mono text-[9.5px] text-muted">Navigasi</p>
+                <ul className="mt-4 space-y-2.5">
+                  {navItems.map((item) => (
+                    <li key={item.to}>
+                      <Link
+                        to={item.to}
+                        className="text-[13.5px] text-ink-soft transition-colors hover:text-accent"
+                      >
+                        {item.label}
+                      </Link>
+                    </li>
+                  ))}
+                  <li>
+                    <Link
+                      to="/pesanan"
+                      className="text-[13.5px] text-ink-soft transition-colors hover:text-accent"
+                    >
+                      Lacak pesanan
+                    </Link>
+                  </li>
+                </ul>
+              </nav>
+
+              <div className="md:col-span-4">
+                <p className="label-mono text-[9.5px] text-muted">Kontak</p>
+                {contactRows.length ? (
+                  <ul className="mt-4 space-y-3">
+                    {contactRows.map(({ icon: Icon, label, value, href }) => (
+                      <li key={label} className="flex items-start gap-2.5">
+                        <Icon
+                          className="mt-0.5 size-4 shrink-0 text-line-strong"
+                          strokeWidth={1.6}
+                          aria-hidden="true"
+                        />
+                        <span className="text-[13.5px] leading-6 text-ink-soft">
+                          {href ? (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="transition-colors hover:text-accent"
+                            >
+                              {value}
+                            </a>
+                          ) : (
+                            value
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 max-w-[30ch] text-[13px] leading-6 text-muted">
+                    Kontak depot belum diisi pemilik.{' '}
+                    <Link
+                      to="/tentang-kami"
+                      className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
+                    >
+                      Lihat halaman kontak
+                    </Link>
+                  </p>
+                )}
+              </div>
             </div>
-            <p className="max-w-sm text-sm text-slate-500">
-              {profile?.description ||
-                'Informasi depot belum dilengkapi. Silakan hubungi depot untuk informasi layanan.'}
-            </p>
-          </div>
 
-          <div className="space-y-3 text-sm">
-            <p className="text-xs font-semibold tracking-wide text-[#0f2942] uppercase">
-              Navigasi
-            </p>
-            <div className="flex flex-col gap-2">
-              {navItems.map((item) => (
-                <Link key={item.to} to={item.to} className="text-[#627b8a] hover:text-brand-600">
-                  {item.label}
-                </Link>
-              ))}
+            <div className="mt-12 border-t border-line pt-6">
+              <p className="text-[12px] text-muted">
+                © {year} Depot Air Minum {depotName}. Seluruh harga mengikuti
+                ketentuan depot.
+              </p>
             </div>
           </div>
+        </footer>
 
-          <div className="space-y-3 text-sm">
-            <p className="text-xs font-semibold tracking-wide text-slate-900 uppercase">
-              Kontak
-            </p>
-            <ul className="space-y-2 text-[#627b8a]">
-              <li className="flex items-start gap-2">
-                <MapPin className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden="true" />
-                <span>{profile?.address || 'Alamat depot belum diisi.'}</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Phone className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden="true" />
-                <span>{profile?.phone || 'Nomor kontak belum diisi.'}</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Instagram className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden="true" />
-                <span>{profile?.instagram || 'Media sosial belum diisi.'}</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 py-4">
-          <p className="site-container text-xs text-slate-400">
-            © {new Date().getFullYear()} Depot Air Minum Tirta Mandiri. Air Bersih, Hidup
-            Lebih Sehat.
-          </p>
-        </div>
-      </footer>
-
-      <PublicChatWidget />
-    </div>
+        <PublicChatWidget />
+      </div>
     </MotionConfig>
   )
 }

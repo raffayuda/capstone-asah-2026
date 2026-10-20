@@ -3,10 +3,7 @@ import { cn } from '@/lib/utils'
 function Card({ className, ...props }) {
   return (
     <div
-      className={cn(
-        'rounded-2xl border border-slate-200 bg-white shadow-xs',
-        className,
-      )}
+      className={cn('rounded-[2px] border border-line bg-white', className)}
       {...props}
     />
   )
@@ -21,16 +18,14 @@ function CardHeader({ className, ...props }) {
 function CardTitle({ className, ...props }) {
   return (
     <h3
-      className={cn('text-base font-semibold text-slate-900', className)}
+      className={cn('font-display text-[15px] tracking-tight text-ink', className)}
       {...props}
     />
   )
 }
 
 function CardDescription({ className, ...props }) {
-  return (
-    <p className={cn('text-sm text-slate-500', className)} {...props} />
-  )
+  return <p className={cn('text-[13px] leading-5 text-muted', className)} {...props} />
 }
 
 function CardContent({ className, ...props }) {

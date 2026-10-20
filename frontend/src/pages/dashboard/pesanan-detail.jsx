@@ -1,15 +1,35 @@
-import { ExternalLink, Plus, Trash2 } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
+  MessageCircle,
+  Phone,
+  ReceiptText,
+  Repeat2,
+  ShieldCheck,
+  UploadCloud,
+  XCircle,
+} from 'lucide-react'
 import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { ErrorState, LoadingState } from '@/components/state-blocks'
-import { OrderStatusBadge, PaymentMethodBadge } from '@/components/status-badges'
-import { Badge } from '@/components/ui/badge'
+import {
+  FulfillmentBadge,
+  OrderSourceBadge,
+  OrderStatusBadge,
+  PaymentStatusBadge,
+} from '@/components/status-badges'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -22,152 +42,82 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
+import { useAuth } from '@/context/auth-context'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, mediaUrl } from '@/lib/api'
-import { ORDER_STATUSES, PAYMENT_METHODS } from '@/lib/constants'
+import { PAYMENT_METHODS, orderStatusLabel } from '@/lib/constants'
 import { formatDateTime, formatRupiah } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-export function PesananDetail({ orderId, open, onOpenChange, onChanged, products }) {
-  const { data, loading, error, reload } = useApiResource(
-    ({ signal }) => api.get(`${endpoints.whatsappOrders}/${orderId}`, { signal }),
-    [orderId],
-    { enabled: open && Boolean(orderId) },
-  )
-
-  const order = data?.data ?? null
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Detail pesanan</DialogTitle>
-          <DialogDescription>
-            Periksa dan lengkapi pesanan sebelum dijadikan transaksi. Data dari chat
-            tidak langsung menjadi transaksi keuangan.
-          </DialogDescription>
-        </DialogHeader>
-
-        {loading && <LoadingState rows={3} />}
-        {!loading && error && <ErrorState error={error} onRetry={reload} />}
-        {!loading && !error && order && (
-          <PesananForm
-            key={order.updatedAt}
-            order={order}
-            products={products}
-            onChanged={onChanged}
-            onClose={() => onOpenChange(false)}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  )
+const EVENT_LABEL = {
+  BUKTI_DIUPLOAD: 'Bukti pembayaran diunggah',
+  BUKTI_DIVERIFIKASI: 'Bukti pembayaran diverifikasi',
+  BUKTI_DITOLAK: 'Bukti pembayaran ditolak',
+  PESANAN_ULANG: 'Pesanan ulang dibuat',
+  LANGGANAN_DIBUAT: 'Langganan dibuat',
 }
 
-function PesananForm({ order, products, onChanged, onClose }) {
-  const [form, setForm] = useState(() => ({
-    customerName: order.customerName ?? '',
-    address: order.address ?? '',
-    notes: order.notes ?? '',
-    paymentMethod: order.paymentMethod ?? '',
-    status: order.status,
-  }))
-  const [items, setItems] = useState(() =>
-    order.items
-      .filter((item) => item.productId)
-      .map((item) => ({ productId: item.productId, quantity: item.quantity })),
+function eventLabel(status) {
+  return EVENT_LABEL[status] ?? orderStatusLabel(status)
+}
+
+export function PesananDetail() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const { isOwner } = useAuth()
+
+  const resource = useApiResource(
+    ({ signal }) => api.get(`${endpoints.orders}/${id}`, { signal }),
+    [id],
   )
-  const [newItem, setNewItem] = useState({ productId: '', quantity: '1' })
+
+  const order = resource.data?.data ?? null
+
+  const [busy, setBusy] = useState('')
+  const [completeOpen, setCompleteOpen] = useState(false)
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const [completeForm, setCompleteForm] = useState({
+    paymentMethod: '',
+    markPaid: false,
+    notes: '',
+  })
   const [cancelReason, setCancelReason] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [proofNote, setProofNote] = useState('')
 
-  const locked = Boolean(order.convertedTransactionId) || order.status === 'DIBATALKAN'
-  const hasUnresolvedItems = order.items.some((item) => !item.productId)
-
-  function unitPrice(productId) {
-    const product = products.find((item) => item.id === productId)
-    if (product) return product.price
-    const existing = order.items.find((item) => item.productId === productId)
-    return existing?.unitPriceSnapshot ?? 0
-  }
-
-  function productName(productId) {
-    const product = products.find((item) => item.id === productId)
-    return product?.name ?? order.items.find((item) => item.productId === productId)?.productNameSnapshot ?? 'Produk'
-  }
-
-  const totalPreview = items.reduce(
-    (sum, item) => sum + unitPrice(item.productId) * item.quantity,
-    0,
-  )
-
-  function addItem() {
-    if (!newItem.productId) {
-      toast.error('Pilih produk terlebih dahulu.')
-      return
-    }
-
-    const quantity = Number.parseInt(newItem.quantity, 10)
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      toast.error('Kuantitas minimal 1.')
-      return
-    }
-
-    setItems((previous) => {
-      const existing = previous.find((item) => item.productId === newItem.productId)
-      if (existing) {
-        return previous.map((item) =>
-          item.productId === newItem.productId
-            ? { ...item, quantity: item.quantity + quantity }
-            : item,
-        )
-      }
-      return [...previous, { productId: newItem.productId, quantity }]
-    })
-
-    setNewItem({ productId: '', quantity: '1' })
-  }
-
-  async function handleSave() {
-    setBusy(true)
+  async function runStatus(status, message) {
+    setBusy('status')
     try {
-      await api.patch(`${endpoints.whatsappOrders}/${order.id}`, {
-        customerName: form.customerName.trim() || null,
-        address: form.address.trim() || null,
-        notes: form.notes.trim() || null,
-        paymentMethod: form.paymentMethod || null,
-        status: form.status,
-        items,
-      })
-      toast.success('Pesanan disimpan.')
-      onChanged()
+      await api.patch(`${endpoints.orders}/${id}/status`, { status })
+      toast.success(message)
+      await resource.reload()
     } catch (caught) {
-      toast.error(caught?.message || 'Gagal menyimpan pesanan.')
+      toast.error(caught?.message || 'Gagal memperbarui status.')
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
-  async function handleConvert() {
-    if (!form.paymentMethod) {
-      toast.error('Tentukan metode pembayaran sebelum konversi.')
-      return
-    }
-
-    setBusy(true)
+  async function handleComplete() {
+    setBusy('complete')
     try {
-      const response = await api.post(`${endpoints.whatsappOrders}/${order.id}/convert`, {
-        paymentMethod: form.paymentMethod,
+      const response = await api.post(`${endpoints.orders}/${id}/complete`, {
+        paymentMethod: completeForm.paymentMethod || order.paymentMethod,
+        markPaid: completeForm.markPaid,
+        notes: completeForm.notes.trim() || undefined,
       })
+
+      const transaction = response?.data?.transaction
       toast.success(
-        `Transaksi ${response?.data?.transaction?.transactionNumber ?? ''} berhasil dibuat.`,
+        transaction?.transactionNumber
+          ? `Transaksi ${transaction.transactionNumber} dibuat.`
+          : 'Pesanan diselesaikan.',
       )
-      onChanged()
-      onClose()
+      setCompleteOpen(false)
+      await resource.reload()
     } catch (caught) {
-      toast.error(caught?.message || 'Gagal mengonversi pesanan.')
+      toast.error(caught?.message || 'Gagal menyelesaikan pesanan.')
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
@@ -177,307 +127,591 @@ function PesananForm({ order, products, onChanged, onClose }) {
       return
     }
 
-    setBusy(true)
+    setBusy('cancel')
     try {
-      await api.post(`${endpoints.whatsappOrders}/${order.id}/cancel`, {
-        reason: cancelReason.trim(),
-      })
+      await api.post(`${endpoints.orders}/${id}/cancel`, { reason: cancelReason.trim() })
       toast.success('Pesanan dibatalkan.')
-      onChanged()
+      setCancelOpen(false)
+      await resource.reload()
     } catch (caught) {
       toast.error(caught?.message || 'Gagal membatalkan pesanan.')
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
+  async function handleRepeat() {
+    setBusy('repeat')
+    try {
+      const response = await api.post(`${endpoints.orders}/${id}/repeat`)
+      const created = response?.data
+      toast.success(`Pesanan baru ${created.orderNumber} dibuat.`)
+      navigate(`/dashboard/pesanan/${created.id}`)
+    } catch (caught) {
+      toast.error(caught?.message || 'Gagal membuat pesanan ulang.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function handleVerifyProof(decision) {
+    setBusy(decision)
+    try {
+      await api.post(`${endpoints.orders}/${id}/proof/verify`, {
+        decision,
+        note: proofNote.trim() || undefined,
+      })
+      toast.success(
+        decision === 'VERIFIED' ? 'Bukti pembayaran diverifikasi.' : 'Bukti pembayaran ditolak.',
+      )
+      setProofNote('')
+      await resource.reload()
+    } catch (caught) {
+      toast.error(caught?.message || 'Gagal memverifikasi bukti.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (resource.loading) {
+    return (
+      <div className="space-y-4">
+        <LoadingState rows={4} />
+      </div>
+    )
+  }
+
+  if (resource.error) {
+    return (
+      <div className="space-y-4">
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/dashboard/pesanan">
+            <ArrowLeft aria-hidden="true" />
+            Kembali ke pesanan
+          </Link>
+        </Button>
+        <ErrorState error={resource.error} onRetry={resource.reload} />
+      </div>
+    )
+  }
+
+  if (!order) return null
+
+  const locked = Boolean(order.convertedTransactionId) || order.status === 'DIBATALKAN'
+  const needsProofDecision =
+    isOwner && order.proof && order.proof.verificationStatus === 'UNVERIFIED'
+  const deliveryFee = order.deliveryFee ?? 0
+  const subtotal = order.subtotal ?? (order.totalAmount ?? 0) - deliveryFee
+
+  const primaryAction =
+    order.status === 'BARU'
+      ? { label: 'Konfirmasi pesanan', run: () => runStatus('DIKONFIRMASI', 'Pesanan dikonfirmasi.') }
+      : order.status === 'DIKONFIRMASI'
+        ? { label: 'Mulai proses', run: () => runStatus('DIPROSES', 'Pesanan mulai diproses.') }
+        : order.status === 'DIPROSES'
+          ? {
+              label: 'Selesaikan dan buat transaksi',
+              run: () => {
+                setCompleteForm({
+                  paymentMethod: order.paymentMethod ?? 'TUNAI',
+                  markPaid: order.paymentStatus === 'LUNAS',
+                  notes: '',
+                })
+                setCompleteOpen(true)
+              },
+            }
+          : null
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{order.orderNumber}</Badge>
-        <OrderStatusBadge status={order.status} />
-        {order.paymentMethod && <PaymentMethodBadge method={order.paymentMethod} />}
-        <Badge variant="neutral">{order.source}</Badge>
-        <span className="text-xs text-slate-400">{formatDateTime(order.createdAt)}</span>
-      </div>
+    <div className="space-y-6">
+      <div>
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to="/dashboard/pesanan">
+            <ArrowLeft aria-hidden="true" />
+            Semua pesanan
+          </Link>
+        </Button>
 
-      {order.convertedTransaction && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-          Sudah menjadi transaksi{' '}
-          <span className="font-mono font-semibold">
-            {order.convertedTransaction.transactionNumber}
-          </span>{' '}
-          sebesar {formatRupiah(order.convertedTransaction.totalAmount)}.
-        </div>
-      )}
-
-      {hasUnresolvedItems && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          Sebagian item dari chat belum cocok dengan katalog produk. Pilih produk dari
-          katalog agar pesanan dapat dijadikan transaksi.
-        </p>
-      )}
-
-      {/* Data pelanggan */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="order-name">Nama pelanggan</Label>
-          <Input
-            id="order-name"
-            value={form.customerName}
-            onChange={(event) => setForm((prev) => ({ ...prev, customerName: event.target.value }))}
-            disabled={locked}
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="order-phone">Nomor WhatsApp</Label>
-          <Input id="order-phone" value={order.customerPhone} disabled readOnly />
-        </div>
-        <div className="space-y-2 sm:col-span-2">
-          <Label htmlFor="order-address">Alamat pengantaran</Label>
-          <Input
-            id="order-address"
-            value={form.address}
-            onChange={(event) => setForm((prev) => ({ ...prev, address: event.target.value }))}
-            disabled={locked}
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="order-payment">Metode pembayaran</Label>
-          <Select
-            value={form.paymentMethod || undefined}
-            onValueChange={(value) => setForm((prev) => ({ ...prev, paymentMethod: value }))}
-            disabled={locked}
-          >
-            <SelectTrigger id="order-payment">
-              <SelectValue placeholder="Belum ditentukan" />
-            </SelectTrigger>
-            <SelectContent>
-              {PAYMENT_METHODS.map((method) => (
-                <SelectItem key={method.value} value={method.value}>
-                  {method.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="order-status">Status pesanan</Label>
-          <Select
-            value={form.status}
-            onValueChange={(value) => setForm((prev) => ({ ...prev, status: value }))}
-            disabled={locked}
-          >
-            <SelectTrigger id="order-status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ORDER_STATUSES.map((status) => (
-                <SelectItem key={status.value} value={status.value}>
-                  {status.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2 sm:col-span-2">
-          <Label htmlFor="order-notes">Catatan</Label>
-          <Textarea
-            id="order-notes"
-            value={form.notes}
-            onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))}
-            rows={3}
-            disabled={locked}
-          />
-        </div>
-      </div>
-
-      <Separator />
-
-      {/* Item pesanan */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold text-slate-800">Item pesanan</p>
-          <p className="text-sm text-slate-500">
-            Total: <span className="font-semibold text-slate-800">{formatRupiah(totalPreview)}</span>
-          </p>
-        </div>
-
-        {items.length === 0 && (
-          <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
-            Belum ada item dari katalog. Tambahkan item di bawah.
-          </p>
-        )}
-
-        {items.map((item) => (
-          <div
-            key={item.productId}
-            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
-          >
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-slate-800">
-                {productName(item.productId)}
-              </p>
-              <p className="text-xs text-slate-500">
-                {formatRupiah(unitPrice(item.productId))} × {item.quantity} ={' '}
-                {formatRupiah(unitPrice(item.productId) * item.quantity)}
-              </p>
+        <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-mono text-[20px] font-medium tracking-tight text-ink">
+                {order.orderNumber}
+              </h1>
+              <OrderStatusBadge status={order.status} />
+              <PaymentStatusBadge status={order.paymentStatus} />
+              <FulfillmentBadge type={order.fulfillmentType} />
+              <OrderSourceBadge source={order.source} />
             </div>
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                min="1"
-                className="w-20"
-                value={item.quantity}
-                disabled={locked}
-                aria-label={`Kuantitas ${productName(item.productId)}`}
-                onChange={(event) => {
-                  const quantity = Number.parseInt(event.target.value, 10)
-                  setItems((previous) =>
-                    previous.map((row) =>
-                      row.productId === item.productId
-                        ? { ...row, quantity: Number.isInteger(quantity) && quantity > 0 ? quantity : 1 }
-                        : row,
-                    ),
-                  )
-                }}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={locked}
-                aria-label={`Hapus ${productName(item.productId)}`}
-                onClick={() =>
-                  setItems((previous) => previous.filter((row) => row.productId !== item.productId))
-                }
-              >
-                <Trash2 aria-hidden="true" />
+            <p className="mt-2 text-[12.5px] text-muted">
+              Dibuat {formatDateTime(order.createdAt)}
+              {order.customerName ? ` oleh ${order.customerName}` : ''}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {primaryAction ? (
+              <Button onClick={primaryAction.run} loading={busy === 'status'}>
+                {primaryAction.label}
               </Button>
+            ) : null}
+
+            {order.convertedTransaction ? (
+              <Button asChild variant="outline">
+                <Link to={`/dashboard/transaksi/${order.convertedTransaction.id}`}>
+                  <ReceiptText aria-hidden="true" />
+                  Transaksi {order.convertedTransaction.transactionNumber}
+                </Link>
+              </Button>
+            ) : null}
+
+            <Button variant="outline" onClick={handleRepeat} loading={busy === 'repeat'}>
+              <Repeat2 aria-hidden="true" />
+              Pesan ulang
+            </Button>
+
+            {!locked ? (
+              <Button variant="outline" onClick={() => setCancelOpen(true)}>
+                <XCircle aria-hidden="true" />
+                Batalkan
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1.15fr_.85fr]">
+        <div className="space-y-6">
+          <div className="border border-line bg-white">
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <h2 className="font-display text-[15px] text-ink">Rincian layanan</h2>
+              <span className="label-mono text-[9px] text-muted">
+                {order.items.length} item
+              </span>
+            </div>
+
+            <ul>
+              {order.items.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-baseline justify-between gap-4 border-b border-line px-5 py-3.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] text-ink">{item.productNameSnapshot}</p>
+                    <p className="mt-0.5 font-mono text-[10.5px] text-muted">
+                      {formatRupiah(item.unitPriceSnapshot ?? 0)} × {item.quantity}
+                    </p>
+                  </div>
+                  <span className="font-mono text-[12.5px] tabular-nums text-ink">
+                    {item.subtotal === null ? '-' : formatRupiah(item.subtotal)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="space-y-2 px-5 py-4 text-[12.5px]">
+              <div className="flex justify-between text-muted">
+                <span>Subtotal</span>
+                <span className="font-mono tabular-nums">{formatRupiah(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-muted">
+                <span>Ongkos kirim</span>
+                <span className="font-mono tabular-nums">
+                  {deliveryFee ? formatRupiah(deliveryFee) : 'Gratis'}
+                </span>
+              </div>
+              <div className="flex justify-between border-t border-line pt-3 text-[14px] font-medium text-ink">
+                <span>Total</span>
+                <span className="font-mono tabular-nums">
+                  {order.totalAmount === null ? '-' : formatRupiah(order.totalAmount)}
+                </span>
+              </div>
+            </div>
+
+            {order.convertedTransaction ? (
+              <div className="border-t border-line bg-accent-soft/60 px-5 py-3 text-[12px] text-accent-dark">
+                Sudah menjadi transaksi{' '}
+                <Link
+                  to={`/dashboard/transaksi/${order.convertedTransaction.id}`}
+                  className="font-mono font-semibold underline decoration-brand-300 underline-offset-4"
+                >
+                  {order.convertedTransaction.transactionNumber}
+                </Link>
+                .
+              </div>
+            ) : null}
+          </div>
+
+          <div className="border border-line bg-white">
+            <div className="border-b border-line px-5 py-4">
+              <h2 className="font-display text-[15px] text-ink">Riwayat pesanan</h2>
+            </div>
+            <ol className="space-y-4 px-5 py-4">
+              {order.events.map((event) => (
+                <li key={event.id} className="flex gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'mt-1.5 size-2 shrink-0',
+                      event.status === 'SELESAI' || event.status === 'BUKTI_DIVERIFIKASI'
+                        ? 'bg-accent'
+                        : event.status === 'DIBATALKAN' || event.status === 'BUKTI_DITOLAK'
+                          ? 'bg-red-500'
+                          : 'bg-line-strong',
+                    )}
+                  />
+                  <div>
+                    <p className="text-[12.5px] font-medium text-ink">
+                      {eventLabel(event.status)}
+                    </p>
+                    {event.note ? (
+                      <p className="mt-0.5 text-[11.5px] leading-5 text-muted">
+                        {event.note}
+                      </p>
+                    ) : null}
+                    <p className="mt-0.5 font-mono text-[10px] text-muted">
+                      {formatDateTime(event.createdAt)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {order.messages?.length ? (
+            <div className="border border-line bg-white">
+              <div className="flex items-center gap-2 border-b border-line px-5 py-4">
+                <MessageCircle className="size-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
+                <h2 className="font-display text-[15px] text-ink">
+                  Percakapan WhatsApp
+                </h2>
+              </div>
+              <ul className="space-y-2 px-5 py-4">
+                {order.messages.map((message) => (
+                  <li
+                    key={message.id}
+                    className={cn(
+                      'border p-3 text-[12.5px] leading-6',
+                      message.direction === 'IN'
+                        ? 'border-line bg-paper text-ink-soft'
+                        : 'border-brand-200 bg-accent-soft/60 text-accent-dark',
+                    )}
+                  >
+                    <p className="mb-1 font-mono text-[9.5px] text-muted">
+                      {message.direction === 'IN' ? 'Pelanggan' : 'Depot'} ·{' '}
+                      {formatDateTime(message.createdAt)}
+                    </p>
+                    <p className="whitespace-pre-wrap">{message.body || '(tanpa teks)'}</p>
+                    {message.mediaStorageKey ? (
+                      <a
+                        href={mediaUrl(`${endpoints.whatsappMessages}/${message.id}/media`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-accent underline underline-offset-4"
+                      >
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                        Lihat lampiran
+                      </a>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="space-y-4">
+          <div className="border border-line bg-white">
+            <div className="border-b border-line px-5 py-4">
+              <h2 className="font-display text-[15px] text-ink">Pelanggan</h2>
+            </div>
+            <div className="space-y-3 px-5 py-4 text-[12.5px]">
+              <div className="flex justify-between gap-4">
+                <span className="text-muted">Nama</span>
+                <span className="text-right text-ink">{order.customerName || 'Tanpa nama'}</span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-muted">WhatsApp</span>
+                <a
+                  href={`https://wa.me/${String(order.customerPhone).replace(/\D/g, '').replace(/^0/, '62')}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
+                >
+                  <Phone className="size-3" aria-hidden="true" />
+                  {order.customerPhone}
+                </a>
+              </div>
+              {order.customerId ? (
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Riwayat</span>
+                  <Link
+                    to={`/dashboard/pelanggan?customer=${order.customerId}`}
+                    className="inline-flex items-center gap-1 font-medium text-ink hover:text-accent"
+                  >
+                    Buka pelanggan
+                    <ArrowUpRight className="size-3" aria-hidden="true" />
+                  </Link>
+                </div>
+              ) : null}
+              {order.notes ? (
+                <div className="border-t border-line pt-3">
+                  <p className="label-mono text-[9px] text-muted">Catatan</p>
+                  <p className="mt-1.5 leading-6 text-ink-soft">{order.notes}</p>
+                </div>
+              ) : null}
             </div>
           </div>
-        ))}
 
-        {!locked && (
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-48 flex-1 space-y-2">
-              <Label htmlFor="new-item-product">Tambah produk</Label>
+          <div className="border border-line bg-white">
+            <div className="border-b border-line px-5 py-4">
+              <h2 className="font-display text-[15px] text-ink">Penerimaan</h2>
+            </div>
+            <div className="space-y-3 px-5 py-4 text-[12.5px]">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted">Metode</span>
+                <FulfillmentBadge type={order.fulfillmentType} />
+              </div>
+              {order.scheduledAt ? (
+                <div className="flex items-start justify-between gap-4">
+                  <span className="text-muted">Jadwal</span>
+                  <span className="flex items-center gap-1.5 text-right text-ink">
+                    <Clock3 className="size-3" aria-hidden="true" />
+                    {formatDateTime(order.scheduledAt)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Jadwal</span>
+                  <span className="text-ink">
+                    {order.fulfillmentType === 'DELIVERY' ? 'Secepatnya' : 'Datang ke depot'}
+                  </span>
+                </div>
+              )}
+              {order.address ? (
+                <div className="border-t border-line pt-3">
+                  <p className="label-mono text-[9px] text-muted">Alamat</p>
+                  <p className="mt-1.5 leading-6 text-ink-soft">{order.address}</p>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="border border-line bg-white">
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <h2 className="font-display text-[15px] text-ink">Pembayaran</h2>
+              <PaymentStatusBadge status={order.paymentStatus} />
+            </div>
+
+            <div className="space-y-3 px-5 py-4 text-[12.5px]">
+              <div className="flex justify-between gap-4">
+                <span className="text-muted">Metode</span>
+                <span className="text-ink">
+                  {order.paymentMethod === 'NON_TUNAI'
+                    ? 'Non-tunai'
+                    : order.paymentMethod === 'TUNAI'
+                      ? 'Tunai'
+                      : 'Belum ditentukan'}
+                </span>
+              </div>
+
+              {order.proof ? (
+                <div className="space-y-2 border-t border-line pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="label-mono text-[9px] text-muted">Bukti transfer</p>
+                    <span className="text-[11px] text-muted">
+                      {order.proof.verificationStatus === 'VERIFIED'
+                        ? 'Terverifikasi'
+                        : order.proof.verificationStatus === 'REJECTED'
+                          ? 'Ditolak'
+                          : 'Menunggu'}
+                    </span>
+                  </div>
+
+                  <a
+                    href={mediaUrl(`${endpoints.orders}/${order.id}/proof`)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block border border-line bg-paper p-1.5"
+                  >
+                    <img
+                      src={mediaUrl(`${endpoints.orders}/${order.id}/proof`)}
+                      alt={`Bukti pembayaran ${order.orderNumber}`}
+                      className="max-h-52 w-full object-contain"
+                      loading="lazy"
+                    />
+                  </a>
+
+                  {order.proof.note ? (
+                    <p className="text-[11px] leading-5 text-muted">
+                      Catatan: {order.proof.note}
+                    </p>
+                  ) : null}
+
+                  {needsProofDecision ? (
+                    <div className="space-y-2 border-t border-line pt-3">
+                      <Input
+                        value={proofNote}
+                        onChange={(event) => setProofNote(event.target.value)}
+                        placeholder="Catatan verifikasi (opsional)"
+                        aria-label="Catatan verifikasi bukti"
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => handleVerifyProof('VERIFIED')}
+                          loading={busy === 'VERIFIED'}
+                        >
+                          <ShieldCheck aria-hidden="true" />
+                          Verifikasi
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleVerifyProof('REJECTED')}
+                          loading={busy === 'REJECTED'}
+                        >
+                          <XCircle aria-hidden="true" />
+                          Tolak
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : order.paymentMethod === 'NON_TUNAI' ? (
+                <p className="border-t border-line pt-3 text-[11.5px] leading-5 text-muted">
+                  Pelanggan belum mengunggah bukti pembayaran.
+                </p>
+              ) : (
+                <p className="border-t border-line pt-3 text-[11.5px] leading-5 text-muted">
+                  Pembayaran tunai dikonfirmasi saat pesanan diselesaikan.
+                </p>
+              )}
+
+              {order.paymentStatus !== 'LUNAS' && !locked ? (
+                <p className="text-[11px] leading-5 text-muted">
+                  Non-tunai tanpa bukti terverifikasi tetap bisa diselesaikan
+                  dengan mencentang konfirmasi pembayaran saat menyelesaikan
+                  pesanan.
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 border border-line bg-paper px-4 py-3 text-[11px] leading-5 text-muted">
+            <UploadCloud className="mt-0.5 size-3.5 shrink-0 text-line-strong" aria-hidden="true" />
+            Bukti pembayaran diunggah pelanggan dari halaman status pesanan.
+          </div>
+        </div>
+      </div>
+
+      {/* Dialog penyelesaian */}
+      <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Selesaikan pesanan</DialogTitle>
+            <DialogDescription>
+              Pesanan akan menjadi transaksi keuangan dan masuk laporan. Total
+              mengikuti katalog ditambah ongkos kirim.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="complete-payment">Metode pembayaran</Label>
               <Select
-                value={newItem.productId || undefined}
-                onValueChange={(value) => setNewItem((prev) => ({ ...prev, productId: value }))}
+                value={completeForm.paymentMethod || order.paymentMethod || 'TUNAI'}
+                onValueChange={(value) =>
+                  setCompleteForm((previous) => ({ ...previous, paymentMethod: value }))
+                }
               >
-                <SelectTrigger id="new-item-product">
-                  <SelectValue placeholder="Pilih produk" />
+                <SelectTrigger id="complete-payment">
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {products.map((product) => (
-                    <SelectItem key={product.id} value={product.id}>
-                      {product.name} — {formatRupiah(product.price)}
+                  {PAYMENT_METHODS.map((method) => (
+                    <SelectItem key={method.value} value={method.value}>
+                      {method.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="w-24 space-y-2">
-              <Label htmlFor="new-item-qty">Jumlah</Label>
-              <Input
-                id="new-item-qty"
-                type="number"
-                min="1"
-                value={newItem.quantity}
-                onChange={(event) => setNewItem((prev) => ({ ...prev, quantity: event.target.value }))}
+
+            {(completeForm.paymentMethod || order.paymentMethod) === 'NON_TUNAI' &&
+            order.paymentStatus !== 'LUNAS' ? (
+              <label className="flex items-start gap-3 border border-line bg-paper p-3 text-[12px] leading-5 text-ink-soft">
+                <Checkbox
+                  checked={completeForm.markPaid}
+                  onCheckedChange={(value) =>
+                    setCompleteForm((previous) => ({ ...previous, markPaid: value === true }))
+                  }
+                />
+                <span>
+                  Pembayaran non-tunai sudah diterima petugas. Centang hanya bila
+                  uang benar-benar sudah masuk.
+                </span>
+              </label>
+            ) : null}
+
+            <div className="space-y-2">
+              <Label htmlFor="complete-notes">Catatan transaksi (opsional)</Label>
+              <Textarea
+                id="complete-notes"
+                value={completeForm.notes}
+                onChange={(event) =>
+                  setCompleteForm((previous) => ({ ...previous, notes: event.target.value }))
+                }
+                rows={2}
+                placeholder="Misalnya: diterima oleh kasir pagi"
               />
             </div>
-            <Button type="button" variant="outline" onClick={addItem}>
-              <Plus aria-hidden="true" />
-              Tambah
-            </Button>
           </div>
-        )}
-      </div>
 
-      <Separator />
-
-      {/* Percakapan */}
-      <div className="space-y-3">
-        <p className="text-sm font-semibold text-slate-800">Percakapan WhatsApp</p>
-
-        {order.messages.length === 0 && (
-          <p className="text-sm text-slate-500">Belum ada pesan yang terkait pesanan ini.</p>
-        )}
-
-        <ul className="space-y-2">
-          {order.messages.map((message) => (
-            <li
-              key={message.id}
-              className={
-                message.direction === 'IN'
-                  ? 'rounded-xl bg-slate-50 p-3 text-sm text-slate-700'
-                  : 'rounded-xl bg-brand-50 p-3 text-sm text-brand-800'
-              }
-            >
-              <p className="mb-1 text-xs font-medium text-slate-500">
-                {message.direction === 'IN' ? 'Pelanggan' : 'Depot'} ·{' '}
-                {formatDateTime(message.createdAt)}
-              </p>
-              <p className="whitespace-pre-wrap">{message.body || '(tanpa teks)'}</p>
-
-              {message.mediaStorageKey && (
-                <a
-                  href={mediaUrl(`${endpoints.whatsappMessages}/${message.id}/media`)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-brand-700 underline"
-                >
-                  <ExternalLink className="size-3" aria-hidden="true" />
-                  Lihat lampiran
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <Separator />
-
-      {/* Aksi */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={handleSave} loading={busy} disabled={locked}>
-            Simpan perubahan
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleConvert}
-            disabled={busy || locked}
-          >
-            Jadikan transaksi
-          </Button>
-        </div>
-
-        {!locked && (
-          <div className="flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 p-3">
-            <div className="min-w-48 flex-1 space-y-2">
-              <Label htmlFor="order-cancel-reason">Batalkan pesanan</Label>
-              <Input
-                id="order-cancel-reason"
-                value={cancelReason}
-                onChange={(event) => setCancelReason(event.target.value)}
-                placeholder="Alasan pembatalan (min. 5 karakter)"
-              />
-            </div>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleCancel}
-              disabled={busy}
-            >
-              Batalkan
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCompleteOpen(false)}>
+              Batal
             </Button>
+            <Button onClick={handleComplete} loading={busy === 'complete'}>
+              <CheckCircle2 aria-hidden="true" />
+              Selesaikan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog pembatalan */}
+      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Batalkan pesanan</DialogTitle>
+            <DialogDescription>
+              Pembatalan tidak membuat transaksi. Alasan akan tersimpan pada
+              riwayat pesanan.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2">
+            <Label htmlFor="cancel-reason">Alasan pembatalan</Label>
+            <Textarea
+              id="cancel-reason"
+              value={cancelReason}
+              onChange={(event) => setCancelReason(event.target.value)}
+              rows={3}
+              placeholder="Misalnya: pelanggan membatalkan lewat WhatsApp"
+            />
           </div>
-        )}
-      </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelOpen(false)}>
+              Kembali
+            </Button>
+            <Button variant="destructive" onClick={handleCancel} loading={busy === 'cancel'}>
+              Batalkan pesanan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

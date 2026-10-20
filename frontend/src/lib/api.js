@@ -109,6 +109,13 @@ export const endpoints = {
   publicProducts: '/public/products',
   publicProfile: '/public/depot-profile',
   publicFaqs: '/public/faqs',
+  publicOrderConfig: '/public/order-config',
+  publicOrders: '/public/orders',
+
+  orders: '/orders',
+  ordersSummary: '/orders/summary',
+  customers: '/customers',
+  subscriptions: '/subscriptions',
 
   products: '/products',
   transactions: '/transactions',

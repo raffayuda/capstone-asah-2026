@@ -5,23 +5,28 @@ import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-xl text-sm font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer',
+  [
+    'inline-flex cursor-pointer items-center justify-center gap-2 rounded-[2px] text-[13px] font-semibold whitespace-nowrap',
+    'transition-[background-color,border-color,color,transform] duration-200',
+    'active:translate-y-px disabled:pointer-events-none disabled:opacity-50',
+    '[&_svg]:size-4 [&_svg]:shrink-0',
+  ].join(' '),
   {
     variants: {
       variant: {
-        default: 'bg-brand-600 text-white hover:bg-brand-700',
+        default: 'bg-ink text-white hover:bg-accent-dark',
         destructive:
-          'bg-red-600 text-white hover:bg-red-700 focus-visible:outline-red-600',
+          'bg-red-700 text-white hover:bg-red-800 focus-visible:outline-red-700',
         outline:
-          'border border-slate-200 bg-white text-slate-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700',
-        secondary: 'bg-brand-50 text-brand-700 hover:bg-brand-100',
-        ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
-        link: 'text-brand-600 underline-offset-4 hover:underline',
+          'border border-line-strong bg-transparent text-ink hover:border-ink hover:bg-mist',
+        secondary: 'bg-accent-soft text-accent-dark hover:bg-brand-100',
+        ghost: 'text-ink-soft hover:bg-mist hover:text-ink',
+        link: 'text-accent underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-10 px-4 py-2',
-        sm: 'h-8 rounded-lg px-3 text-xs',
-        lg: 'h-12 rounded-2xl px-6 text-base',
+        default: 'h-10 px-4',
+        sm: 'h-8 px-3 text-[12px]',
+        lg: 'h-12 px-6 text-[13.5px]',
         icon: 'size-10',
       },
     },

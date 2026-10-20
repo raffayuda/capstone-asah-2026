@@ -10,15 +10,20 @@ import { ChatbotPublik } from '@/pages/public/chatbot'
 import { FaqPublik } from '@/pages/public/faq'
 import { LayananPublik } from '@/pages/public/layanan'
 import { Login } from '@/pages/public/login'
+import { PesanPublik } from '@/pages/public/pesan'
+import { PesananSaya } from '@/pages/public/pesanan-saya'
+import { PesananStatus } from '@/pages/public/pesanan-status'
 import { Tentang } from '@/pages/public/tentang'
 import { Dashboard } from '@/pages/dashboard/dashboard'
 import { FaqManagement } from '@/pages/dashboard/faq-management'
 import { InformasiDepot } from '@/pages/dashboard/informasi-depot'
 import { LayananManagement } from '@/pages/dashboard/layanan-management'
 import { Laporan } from '@/pages/dashboard/laporan'
+import { Pelanggan } from '@/pages/dashboard/pelanggan'
 import { PengaturanAi } from '@/pages/dashboard/pengaturan-ai'
 import { Pengguna } from '@/pages/dashboard/pengguna'
 import { Pesanan } from '@/pages/dashboard/pesanan'
+import { PesananDetail } from '@/pages/dashboard/pesanan-detail'
 import { TransaksiBaru } from '@/pages/dashboard/transaksi-baru'
 import { TransaksiDetail } from '@/pages/dashboard/transaksi-detail'
 import { TransaksiList } from '@/pages/dashboard/transaksi-list'
@@ -36,6 +41,9 @@ export default function App() {
             <Route path="tentang-kami" element={<Tentang />} />
             <Route path="faq" element={<FaqPublik />} />
             <Route path="chatbot" element={<ChatbotPublik />} />
+            <Route path="pesan" element={<PesanPublik />} />
+            <Route path="pesanan" element={<PesananSaya />} />
+            <Route path="pesanan/:orderNumber" element={<PesananStatus />} />
           </Route>
 
           <Route path="login" element={<Login />} />
@@ -53,6 +61,8 @@ export default function App() {
             <Route path="transaksi/baru" element={<TransaksiBaru />} />
             <Route path="transaksi/:id" element={<TransaksiDetail />} />
             <Route path="pesanan" element={<Pesanan />} />
+            <Route path="pesanan/:id" element={<PesananDetail />} />
+            <Route path="pelanggan" element={<Pelanggan />} />
             <Route
               path="laporan"
               element={

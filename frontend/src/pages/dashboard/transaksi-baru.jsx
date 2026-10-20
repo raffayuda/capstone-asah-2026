@@ -227,7 +227,7 @@ export function TransaksiBaru() {
                       <SelectContent>
                         {productList.map((product) => (
                           <SelectItem key={product.id} value={product.id}>
-                            {product.name} — {formatRupiah(product.price)}
+                            {product.name} · {formatRupiah(product.price)}
                           </SelectItem>
                         ))}
                       </SelectContent>

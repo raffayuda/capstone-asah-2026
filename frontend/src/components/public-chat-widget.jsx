@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { Maximize2, MessageCircle, X } from 'lucide-react'
+import { Maximize2, MessageSquare, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
  * Widget chatbot melayang untuk halaman publik.
  *
  * Muncul di semua halaman publik kecuali halaman asisten penuh (`/chatbot`),
- * dan hanya ditampilkan bila layanan asisten benar-benar aktif — supaya tidak
+ * dan hanya ditampilkan bila layanan asisten benar-benar aktif, supaya tidak
  * ada tombol yang tampak berfungsi padahal belum siap.
  */
 export function PublicChatWidget() {
@@ -25,7 +25,12 @@ export function PublicChatWidget() {
 
   const enabled = data?.data?.enabled ?? false
 
-  if (!enabled || location.pathname === '/chatbot') return null
+  const hiddenOn =
+    location.pathname === '/chatbot' ||
+    location.pathname === '/pesan' ||
+    location.pathname.startsWith('/pesanan/')
+
+  if (!enabled || hiddenOn) return null
 
   return (
     <>
@@ -37,16 +42,18 @@ export function PublicChatWidget() {
         aria-label="Asisten Depot"
         aria-hidden={!open}
         className={cn(
-          'fixed right-4 bottom-24 z-50 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-3xl border border-[#dce9ea] bg-white shadow-2xl transition-all duration-200 ease-out sm:right-6',
+          'fixed right-4 bottom-24 z-50 w-[calc(100vw-2rem)] max-w-[384px] overflow-hidden border border-line bg-white shadow-[0_24px_60px_-24px_rgba(10,31,39,0.45)] transition-all duration-200 ease-out sm:right-6',
           open
             ? 'visible translate-y-0 opacity-100'
             : 'pointer-events-none invisible translate-y-3 opacity-0',
         )}
       >
-        <div className="flex items-center justify-between gap-3 bg-[#0f2942] px-4 py-3 text-white">
+        <div className="flex items-center justify-between gap-3 bg-ink px-4 py-3 text-white">
           <span className="leading-tight">
-            <span className="block text-sm font-semibold">Asisten Depot</span>
-            <span className="block text-[11px] text-white/70">
+            <span className="label-mono block text-[9px] text-accent-bright">
+              Asisten depot
+            </span>
+            <span className="mt-1.5 block text-[11px] text-white/60">
               Menjawab dari informasi resmi depot
             </span>
           </span>
@@ -54,7 +61,7 @@ export function PublicChatWidget() {
           <span className="flex items-center gap-1">
             <Link
               to="/chatbot"
-              className="rounded-lg p-1.5 transition-colors hover:bg-white/10"
+              className="p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
               aria-label="Buka halaman asisten penuh"
               title="Buka halaman penuh"
             >
@@ -63,7 +70,7 @@ export function PublicChatWidget() {
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-lg p-1.5 transition-colors hover:bg-white/10"
+              className="p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
               aria-label="Tutup asisten"
             >
               <X className="size-4" aria-hidden="true" />
@@ -71,7 +78,7 @@ export function PublicChatWidget() {
           </span>
         </div>
 
-        <div className="h-[30rem] max-h-[calc(100dvh-13rem)] p-4">
+        <div className="h-[26rem] max-h-[calc(100dvh-13rem)] p-3">
           <ChatPanel
             endpoint={endpoints.publicAiChat}
             emptyHint="Tanya harga, jam operasional, atau layanan depot di sini."
@@ -84,21 +91,18 @@ export function PublicChatWidget() {
       <motion.button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        whileHover={{ scale: 1.03 }}
-        whileTap={{ scale: 0.94 }}
+        whileHover={{ y: -1 }}
+        whileTap={{ scale: 0.97 }}
         aria-expanded={open}
         aria-label={open ? 'Tutup asisten depot' : 'Buka asisten depot'}
-        className={cn(
-          'fixed right-4 bottom-6 z-50 inline-flex items-center gap-2 rounded-full px-4 py-3 text-sm font-semibold text-white shadow-xl transition-colors sm:right-6',
-          open ? 'bg-[#16395c] hover:bg-[#0f2942]' : 'bg-[#0f2942] hover:bg-[#16395c]',
-        )}
+        className="fixed right-4 bottom-6 z-50 inline-flex h-11 items-center gap-2 border border-ink bg-ink px-4 text-[12px] font-semibold text-white shadow-lg transition-colors hover:bg-accent-dark sm:right-6"
       >
         {open ? (
-          <X className="size-5" aria-hidden="true" />
+          <X className="size-4" aria-hidden="true" />
         ) : (
-          <MessageCircle className="size-5" aria-hidden="true" />
+          <MessageSquare className="size-4" strokeWidth={1.7} aria-hidden="true" />
         )}
-        <span className="hidden sm:inline">{open ? 'Tutup' : 'Tanya Asisten'}</span>
+        <span className="hidden sm:inline">{open ? 'Tutup' : 'Tanya asisten'}</span>
       </motion.button>
     </>
   )

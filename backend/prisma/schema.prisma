@@ -27,6 +27,7 @@ model User {
   auditLogs     AuditLog[]
   createdOrders Order[]              @relation("CreatedOrders")
   confirmedOrders Order[]            @relation("ConfirmedOrders")
+  verifiedOrderProofs OrderPaymentProof[] @relation("VerifiedOrderProofs")
 }
 
 model Session {
@@ -86,6 +87,7 @@ model Product {
 
   items      TransactionItem[]
   orderItems OrderItem[]
+  subscriptions Subscription[]
 }
 
 model Transaction {
@@ -206,22 +208,33 @@ model AuditLog {
   @@index([createdAt])
 }
 
-/// Pesanan yang masuk dari WhatsApp (atau dibuat manual staff).
-/// Dibuat sebagai DRAFT (status BARU) dan hanya menjadi Transaksi setelah
-/// staff/owner mengonfirmasi lewat dashboard. Chat tidak pernah langsung
-/// membuat transaksi keuangan.
+/// Pesanan masuk dari web, WhatsApp, atau dibuat manual staff.
+/// Dibuat sebagai BARU dan baru menjadi Transaksi setelah petugas menyelesaikan
+/// pesanan lewat dashboard. Chat dan web tidak pernah langsung membuat
+/// transaksi keuangan.
 model Order {
   id            String   @id @default(cuid())
   orderNumber   String   @unique
+  /// Token akses publik (capability URL) agar pelanggan bisa melihat status
+  /// pesanannya tanpa membuat akun. Jangan ditampilkan di daftar dashboard.
+  accessToken   String   @unique @default(cuid())
   source        String   @default("WHATSAPP")
   status        String   @default("BARU")
+  fulfillmentType String @default("PICKUP")
+  customerId    String?
   customerName  String?
   customerPhone String
   address       String?
+  scheduledAt   DateTime?
   notes         String?
   paymentMethod String?
+  paymentStatus String   @default("BELUM_BAYAR")
+  subtotal      Int?
+  deliveryFee   Int      @default(0)
   totalAmount   Int?
+  paidAt        DateTime?
   confirmedAt   DateTime?
+  completedAt   DateTime?
   cancelledAt   DateTime?
   cancelReason  String?
   createdAt     DateTime @default(now())
@@ -231,15 +244,98 @@ model Order {
   confirmedById          String?
   convertedTransactionId String? @unique
 
-  createdBy            User?        @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: SetNull)
-  confirmedBy          User?        @relation("ConfirmedOrders", fields: [confirmedById], references: [id], onDelete: SetNull)
-  convertedTransaction Transaction? @relation(fields: [convertedTransactionId], references: [id], onDelete: SetNull)
+  customer             Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdBy            User?                @relation("CreatedOrders", fields: [createdById], references: [id], onDelete: SetNull)
+  confirmedBy          User?                @relation("ConfirmedOrders", fields: [confirmedById], references: [id], onDelete: SetNull)
+  convertedTransaction Transaction?         @relation(fields: [convertedTransactionId], references: [id], onDelete: SetNull)
   items                OrderItem[]
   messages             WhatsappMessage[]
+  events               OrderEvent[]
+  proof                OrderPaymentProof?
 
   @@index([status])
   @@index([customerPhone])
+  @@index([customerId])
   @@index([createdAt])
+  @@index([scheduledAt])
+}
+
+/// Satu pelanggan unik per nomor telepon. Dibuat otomatis saat pesanan pertama
+/// masuk, supaya riwayat, pesan ulang, dan langganan punya satu identitas.
+model Customer {
+  id        String   @id @default(cuid())
+  name      String?
+  phone     String   @unique
+  address   String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders        Order[]
+  subscriptions Subscription[]
+
+  @@index([createdAt])
+}
+
+/// Jejak perubahan status pesanan. Dipakai untuk timeline di dashboard dan
+/// halaman status pelanggan.
+model OrderEvent {
+  id        String   @id @default(cuid())
+  orderId   String
+  status    String
+  note      String?
+  actorType String   @default("SYSTEM")
+  actorId   String?
+  createdAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+/// Bukti pembayaran non-tunai untuk pesanan, terpisah dari bukti pembayaran
+/// transaksi. Dipakai sebagai syarat sebelum pesanan non-tunai diselesaikan.
+model OrderPaymentProof {
+  id                 String    @id @default(cuid())
+  orderId            String    @unique
+  storageKey         String
+  originalFileName   String
+  mimeType           String
+  fileSize           Int
+  uploadedAt         DateTime  @default(now())
+  verificationStatus String    @default("UNVERIFIED")
+  verifiedAt         DateTime?
+  verifiedById       String?
+  note               String?
+
+  order      Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  verifiedBy User? @relation("VerifiedOrderProofs", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([verificationStatus])
+}
+
+/// Langganan isi ulang berulang. Pesanan tidak dibuat otomatis oleh scheduler;
+/// petugas menekan "Buat pesanan" saat jatuh tempo agar stok dan jadwal tetap
+/// dikonfirmasi manusia.
+model Subscription {
+  id              String   @id @default(cuid())
+  customerId      String
+  productId       String
+  quantity        Int      @default(1)
+  intervalDays    Int      @default(7)
+  nextRunAt       DateTime
+  address         String?
+  fulfillmentType String   @default("DELIVERY")
+  notes           String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([nextRunAt, isActive])
+  @@index([customerId])
 }
 
 model OrderItem {

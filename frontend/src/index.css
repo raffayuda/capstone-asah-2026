@@ -1,27 +1,63 @@
-@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 @import 'tailwindcss';
+
+/*
+ * Tirta Mandiri — sistem visual "precision water".
+ *
+ * Arah desain: presisi teknis yang tenang. Bidang putih-kertas, garis rambut
+ * 1px, label monospace kecil, satu aksen aqua yang dipakai konsisten, sudut
+ * nyaris siku, dan tipografi grotesk yang rapat. Tidak ada gradien dekoratif,
+ * tidak ada bayangan lembut berlebih.
+ *
+ * Skala radius dikunci: 2px untuk semua permukaan, 3px untuk input, 4px untuk
+ * panel besar. Ikon bulat hanya dipakai untuk merek (logo) dan avatar.
+ */
 
 @theme {
   --font-sans:
-    'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-editorial: 'Newsreader', Georgia, serif;
+    'Instrument Sans Variable', 'Instrument Sans', ui-sans-serif, system-ui,
+    -apple-system, 'Segoe UI', sans-serif;
+  --font-display:
+    'Space Grotesk Variable', 'Space Grotesk', 'Instrument Sans Variable',
+    ui-sans-serif, system-ui, sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 
-  --color-brand-50: #eff7f8;
-  --color-brand-100: #e2f0f2;
-  --color-brand-200: #cee3e6;
-  --color-brand-300: #a8cbd1;
-  --color-brand-400: #73a9b5;
-  --color-brand-500: #458392;
-  --color-brand-600: #286679;
-  --color-brand-700: #1c5063;
-  --color-brand-800: #173e50;
-  --color-brand-900: #0f2942;
+  /* Tinta & kertas */
+  --color-ink: #0a1f27;
+  --color-ink-soft: #16323c;
+  --color-paper: #f7f9f9;
+  --color-canvas: #f2f6f6;
+  --color-mist: #edf3f3;
+  --color-line: #dce5e5;
+  --color-line-strong: #c2d1d1;
+  --color-muted: #56707a;
 
-  --color-canvas: #f4f9fa;
+  /* Satu aksen: aqua. Skala brand dipertahankan agar komponen dashboard
+     yang sudah memakai brand-* tetap mendapatkan warna yang benar. */
+  --color-accent: #0c6f7d;
+  --color-accent-dark: #08545f;
+  --color-accent-soft: #e2f2f3;
+  --color-accent-bright: #6fe3e8;
 
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1.25rem;
-  --radius-3xl: 1.75rem;
+  --color-brand-50: #eaf5f6;
+  --color-brand-100: #d8eef0;
+  --color-brand-200: #b6e0e4;
+  --color-brand-300: #7fc9d1;
+  --color-brand-400: #45a9b6;
+  --color-brand-500: #1c8898;
+  --color-brand-600: #0c6f7d;
+  --color-brand-700: #08545f;
+  --color-brand-800: #0a3f48;
+  --color-brand-900: #0a1f27;
+
+  /* Skala radius siku */
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+
+  --shadow-lift: 0 1px 0 0 rgb(10 31 39 / 0.04), 0 12px 32px -18px rgb(10 31 39 / 0.35);
 }
 
 @layer base {
@@ -31,20 +67,44 @@
 
   html {
     -webkit-text-size-adjust: 100%;
-  }
-
-  body {
-    @apply bg-[#fafdfd] text-[#0f2942] antialiased;
-    font-family: var(--font-sans);
-  }
-
-  html {
     scroll-behavior: smooth;
     overflow-x: hidden;
   }
 
+  body {
+    @apply bg-paper text-ink antialiased;
+    font-family: var(--font-sans);
+    font-feature-settings: 'ss01' 1, 'cv01' 1;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: #fff;
+  }
+
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-brand-600;
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
 }
 
@@ -55,60 +115,44 @@
     flex-direction: column;
   }
 
-  .public-shell :is(h1, h2, h3) {
-    font-family: var(--font-editorial);
-  }
-
   .site-container {
-    @apply mx-auto w-full max-w-[1160px] px-5 sm:px-8;
+    @apply mx-auto w-full max-w-[1180px] px-5 sm:px-8;
   }
 
-  .hero-photo {
-    position: relative;
-    isolation: isolate;
-    overflow: hidden;
-    background: #dceeff;
+  /* Label monospace: satu-satunya elemen "eyebrow" di halaman. */
+  .label-mono {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    line-height: 1.4;
   }
 
-  .hero-photo::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    background-image: url('/image.png');
-    background-repeat: no-repeat;
-    background-size: 265% auto;
-    background-position: 88% 10%;
-    filter: saturate(1.08);
+  .display-hero {
+    font-size: clamp(2.7rem, 5.6vw, 4.8rem);
+    line-height: 0.95;
+    letter-spacing: -0.042em;
+    font-weight: 500;
   }
 
-  .hero-photo::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    background: linear-gradient(90deg, rgb(237 247 255 / 0.08), rgb(237 247 255 / 0.02));
+  .display-section {
+    font-size: clamp(1.85rem, 3.1vw, 2.85rem);
+    line-height: 1.04;
+    letter-spacing: -0.032em;
+    font-weight: 500;
   }
 
-  .service-photo {
-    min-height: 126px;
-    background-image: url('/image.png');
-    background-repeat: no-repeat;
-    background-size: 360% auto;
-    background-color: #e7f3ff;
+  .display-page {
+    font-size: clamp(2.3rem, 4.2vw, 3.5rem);
+    line-height: 1;
+    letter-spacing: -0.038em;
+    font-weight: 500;
   }
 
-  .service-photo--refill { background-position: 83% 9%; }
-  .service-photo--new { background-position: 95% 9%; }
-  .service-photo--dispenser { background-position: 80% 22%; }
-  .service-photo--bottle { background-position: 97% 22%; }
-
-  .editorial-label {
-    @apply text-[11px] font-semibold tracking-[.16em] text-brand-600 uppercase;
-  }
-
-  .wave-divider {
-    clip-path: ellipse(72% 52% at 26% 100%);
+  .lede {
+    @apply text-[15px] leading-[1.75] text-muted sm:text-base;
+    max-width: 56ch;
   }
 }
 
@@ -120,8 +164,4 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-@utility container-page {
-  @apply mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8;
 }

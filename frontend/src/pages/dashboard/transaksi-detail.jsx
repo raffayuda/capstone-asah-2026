@@ -221,7 +221,7 @@ export function TransaksiDetail() {
           <Alert variant="warning">
             <AlertTitle>Transaksi dibatalkan</AlertTitle>
             <AlertDescription>
-              Alasan: {data.cancelReason || 'tidak dicatat'} — dibatalkan oleh{' '}
+              Alasan: {data.cancelReason || 'tidak dicatat'}, dibatalkan oleh{' '}
               {data.cancelledBy?.name || 'tidak diketahui'} pada{' '}
               {formatDateTime(data.cancelledAt)}. Transaksi ini tidak dihitung sebagai
               pemasukan.

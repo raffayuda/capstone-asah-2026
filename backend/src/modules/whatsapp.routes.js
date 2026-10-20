@@ -12,17 +12,17 @@ import { prisma } from '../lib/prisma.js'
 import {
   buildTransactionItems,
   generateOrderNumber,
-  generateTransactionNumber,
   sumItems,
 } from '../lib/transactions-service.js'
 import { validate } from '../lib/validate.js'
 import { handleInboundMessage, whatsappMediaPath } from '../lib/whatsapp/bot.js'
 import { isWhatsappConfigured, isWhatsappEnabled, sendWhatsappMessage } from '../lib/whatsapp/fonnte.js'
-import { jakartaDateKey } from '../lib/datetime.js'
+import { cancelOrder, completeOrder } from '../lib/orders-service.js'
 
 const router = Router()
 
 const ORDER_STATUSES = ['BARU', 'DIKONFIRMASI', 'DIPROSES', 'SELESAI', 'DIBATALKAN']
+const EDITABLE_ORDER_STATUSES = ['BARU', 'DIKONFIRMASI', 'DIPROSES', 'DIBATALKAN']
 
 const orderItems = z
   .array(
@@ -47,7 +47,7 @@ const updateOrderSchema = z.object({
   address: z.string().trim().max(300).nullish(),
   notes: z.string().trim().max(1000).nullish(),
   paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).nullish(),
-  status: z.enum(ORDER_STATUSES).optional(),
+  status: z.enum(EDITABLE_ORDER_STATUSES).optional(),
   items: orderItems.optional(),
 })
 
@@ -325,77 +325,15 @@ router.post(
   requireAuth,
   validate(convertSchema),
   asyncHandler(async (req, res) => {
-    const order = await prisma.order.findUnique({
-      where: { id: req.params.id },
-      include: { items: true },
-    })
-
-    if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
-
-    if (order.convertedTransactionId) {
-      throw ApiError.conflict('Pesanan ini sudah dikonversi menjadi transaksi.')
-    }
-
-    if (order.status === 'DIBATALKAN') {
-      throw ApiError.unprocessable('Pesanan yang dibatalkan tidak dapat dikonversi.')
-    }
-
-    const usableItems = order.items.filter((item) => item.productId)
-    if (order.items.length === 0 || usableItems.length !== order.items.length) {
-      throw ApiError.unprocessable(
-        'Semua item pesanan harus memakai produk dari katalog sebelum dikonversi. Lengkapi item terlebih dahulu.',
-      )
-    }
-
-    const paymentMethod = req.body.paymentMethod ?? order.paymentMethod
-    if (!paymentMethod) {
-      throw ApiError.unprocessable('Metode pembayaran pesanan belum ditentukan.')
-    }
-
-    const items = await buildTransactionItems(
-      usableItems.map((item) => ({ productId: item.productId, quantity: item.quantity })),
-    )
-    const totalAmount = sumItems(items)
-    const now = new Date()
-    const transactionNumber = await generateTransactionNumber(jakartaDateKey(now))
-
-    const result = await prisma.$transaction(async (tx) => {
-      const transaction = await tx.transaction.create({
-        data: {
-          transactionNumber,
-          transactionAt: now,
-          cashierId: req.auth.user.id,
-          paymentMethod,
-          status: 'SELESAI',
-          totalAmount,
-          notes: req.body.notes?.trim() || order.notes || null,
-          items: { create: items },
-        },
-      })
-
-      const updatedOrder = await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: 'SELESAI',
-          paymentMethod,
-          totalAmount,
-          confirmedAt: now,
-          confirmedById: req.auth.user.id,
-          convertedTransactionId: transaction.id,
-        },
-      })
-
-      await tx.auditLog.create({
-        data: {
-          actorId: req.auth.user.id,
-          action: 'ORDER_CONVERTED',
-          entityType: 'Order',
-          entityId: order.id,
-          metadata: { transactionNumber, totalAmount },
-        },
-      })
-
-      return { order: updatedOrder, transaction }
+    // Konversi dari dashboard WhatsApp dianggap sebagai konfirmasi bahwa
+    // pembayaran sudah diterima petugas. Aturan transaksi tetap satu pintu
+    // lewat orders-service agar tidak ada dua implementasi yang menyimpang.
+    const result = await completeOrder({
+      orderId: req.params.id,
+      actor: req.auth,
+      paymentMethod: req.body.paymentMethod,
+      notes: req.body.notes,
+      markPaid: true,
     })
 
     res.status(201).json({ data: result })
@@ -407,26 +345,10 @@ router.post(
   requireAuth,
   validate(cancelSchema),
   asyncHandler(async (req, res) => {
-    const existing = await prisma.order.findUnique({ where: { id: req.params.id } })
-
-    if (!existing) throw ApiError.notFound('Pesanan tidak ditemukan.')
-
-    if (existing.convertedTransactionId) {
-      throw ApiError.conflict('Pesanan ini sudah menjadi transaksi dan tidak dapat dibatalkan.')
-    }
-
-    if (existing.status === 'DIBATALKAN') {
-      throw ApiError.conflict('Pesanan sudah dibatalkan.')
-    }
-
-    const order = await prisma.order.update({
-      where: { id: existing.id },
-      data: {
-        status: 'DIBATALKAN',
-        cancelReason: req.body.reason,
-        cancelledAt: new Date(),
-      },
-      include: detailInclude,
+    const order = await cancelOrder({
+      orderId: req.params.id,
+      reason: req.body.reason,
+      actor: req.auth,
     })
 
     res.json({ data: order })

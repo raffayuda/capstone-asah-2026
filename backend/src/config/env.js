@@ -44,6 +44,23 @@ const schema = z.object({
   PUBLIC_CHAT_RATE_LIMIT: z.coerce.number().int().positive().default(20),
   PUBLIC_CHAT_RATE_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
 
+  // --- Pesanan publik (web) ---
+  // Ongkos kirim tetap per pesanan antar. Diambil dari server agar klien tidak
+  // bisa menentukan biaya sendiri.
+  ORDER_DELIVERY_FEE: z.coerce.number().int().min(0).default(5000),
+  // Batas jadwal antar yang boleh dipilih pelanggan (hari ke depan).
+  ORDER_MAX_DAYS_AHEAD: z.coerce.number().int().min(1).max(90).default(14),
+  PUBLIC_ORDER_RATE_LIMIT: z.coerce.number().int().positive().default(8),
+  PUBLIC_ORDER_RATE_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  PUBLIC_PROOF_RATE_LIMIT: z.coerce.number().int().positive().default(10),
+  PUBLIC_PROOF_RATE_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  // Kirim tautan status pesanan ke WhatsApp pelanggan secara otomatis.
+  // Nonaktifkan bila tidak ingin memakai kuota Fonnte untuk notifikasi.
+  ORDER_NOTIFY_WHATSAPP: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+
   // --- WhatsApp (Fonnte) ---
   // Seluruh fitur WhatsApp nonaktif sampai FONNTE_TOKEN diisi.
   FONNTE_TOKEN: z.string().optional(),

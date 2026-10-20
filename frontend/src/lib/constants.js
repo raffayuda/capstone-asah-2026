@@ -32,6 +32,30 @@ export const ORDER_STATUSES = [
   { value: 'DIBATALKAN', label: 'Dibatalkan' },
 ]
 
+export const PAYMENT_STATUSES = [
+  { value: 'BELUM_BAYAR', label: 'Belum dibayar' },
+  { value: 'MENUNGGU_VERIFIKASI', label: 'Menunggu verifikasi' },
+  { value: 'LUNAS', label: 'Lunas' },
+]
+
+export const FULFILLMENT_TYPES = [
+  { value: 'PICKUP', label: 'Ambil di depot' },
+  { value: 'DELIVERY', label: 'Diantar' },
+]
+
+export const ORDER_SOURCES = [
+  { value: 'WEB', label: 'Web' },
+  { value: 'WHATSAPP', label: 'WhatsApp' },
+  { value: 'MANUAL', label: 'Manual' },
+  { value: 'LANGGANAN', label: 'Langganan' },
+]
+
+export const SUBSCRIPTION_INTERVALS = [
+  { value: 7, label: 'Setiap 7 hari' },
+  { value: 14, label: 'Setiap 14 hari' },
+  { value: 30, label: 'Setiap 30 hari' },
+]
+
 export const REPORT_PRESETS = [
   { value: 'today', label: 'Hari ini' },
   { value: '7days', label: '7 hari terakhir' },
@@ -75,4 +99,16 @@ export function verificationStatusLabel(value) {
 
 export function orderStatusLabel(value) {
   return ORDER_STATUSES.find((item) => item.value === value)?.label ?? value
+}
+
+export function paymentStatusLabel(value) {
+  return PAYMENT_STATUSES.find((item) => item.value === value)?.label ?? value
+}
+
+export function fulfillmentLabel(value) {
+  return FULFILLMENT_TYPES.find((item) => item.value === value)?.label ?? value
+}
+
+export function orderSourceLabel(value) {
+  return ORDER_SOURCES.find((item) => item.value === value)?.label ?? value
 }
