@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { Router } from 'express'
 import { z } from 'zod'
@@ -147,6 +148,19 @@ router.get(
         paymentProvider: 'SUMOPOD',
       },
     })
+  }),
+)
+
+router.get(
+  '/qris.png',
+  asyncHandler(async (req, res) => {
+    const qrisPath = path.resolve('storage/qris.png')
+    if (!fs.existsSync(qrisPath)) {
+      throw ApiError.notFound('QRIS statis belum diunggah.')
+    }
+    res.setHeader('Content-Type', 'image/png')
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    res.sendFile(qrisPath)
   }),
 )
 

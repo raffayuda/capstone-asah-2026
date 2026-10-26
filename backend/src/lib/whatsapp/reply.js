@@ -104,7 +104,8 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
         } else if (order.paymentMethod === 'NON_TUNAI') {
           lines.push(
             '',
-            'Untuk pembayaran Non-Tunai, foto bukti transfer bisa langsung dikirim ke chat ini agar otomatis masuk ke sistem verifikasi depot. 🙏',
+            'Kode QRIS (A/N: RAFFA NAGOK) telah kami lampirkan di atas.',
+            'Silakan scan dengan m-banking / e-wallet Anda, lalu kirimkan foto struk bukti transfer ke chat ini agar otomatis masuk ke sistem depot. 🙏',
           )
         } else {
           lines.push(

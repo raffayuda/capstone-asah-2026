@@ -668,10 +668,22 @@ export async function handleInboundMessage(payload) {
 
   rememberSentBody(sender, reply)
 
+  let qrisBuffer = null
+  const qrisPath = path.resolve('storage/qris.png')
+  if (order && order.paymentMethod === 'NON_TUNAI' && fs.existsSync(qrisPath)) {
+    try {
+      qrisBuffer = fs.readFileSync(qrisPath)
+    } catch (e) {
+      console.warn('[wa] gagal membaca berkas QRIS statis:', e?.message)
+    }
+  }
+
   try {
     await sendWhatsappMessage({
       target: sender,
       message: reply,
+      fileBuffer: qrisBuffer,
+      fileName: 'qris.png',
       inboxId: payload?.inboxid ?? null,
     })
 
@@ -684,6 +696,7 @@ export async function handleInboundMessage(payload) {
         body: reply,
         orderId: order?.id ?? null,
         classificationLabel: 'BOT',
+        mediaUrl: qrisBuffer ? '/api/public/qris.png' : null,
       },
     })
   } catch (error) {

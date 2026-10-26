@@ -21,7 +21,15 @@ export function isWhatsappEnabled() {
   return isWhatsappConfigured() && env.WA_BOT_ENABLED
 }
 
-export async function sendWhatsappMessage({ target, message, inboxId = null, typing = false }) {
+export async function sendWhatsappMessage({
+  target,
+  message,
+  url = null,
+  fileBuffer = null,
+  fileName = 'qris.png',
+  inboxId = null,
+  typing = false,
+}) {
   if (!isWhatsappConfigured()) {
     throw new ApiError(
       503,
@@ -42,30 +50,44 @@ export async function sendWhatsappMessage({ target, message, inboxId = null, typ
   const timer = setTimeout(() => controller.abort(), env.FONNTE_TIMEOUT_MS)
 
   try {
-    const payload = {
-      target: String(target).trim(),
-      message: String(message).slice(0, 4000),
-      typing: Boolean(typing),
+    let requestBody
+    const headers = {
+      Accept: 'application/json',
+      Authorization: env.FONNTE_TOKEN.trim(),
     }
 
-    // Fonnte menolak inboxid bertipe string ("invalid/empty body value");
-    // nilainya wajib integer. Fitur ini juga hanya berguna bila "Inbox"
-    // diaktifkan pada device, jadi default-nya tidak dikirim.
+    let parsedInboxId = null
     if (env.WA_USE_INBOXID && inboxId !== null && inboxId !== undefined && String(inboxId).trim()) {
-      const parsedInboxId = Number.parseInt(String(inboxId), 10)
-      if (Number.isInteger(parsedInboxId) && parsedInboxId > 0) {
-        payload.inboxid = parsedInboxId
+      const parsed = Number.parseInt(String(inboxId), 10)
+      if (Number.isInteger(parsed) && parsed > 0) {
+        parsedInboxId = parsed
       }
+    }
+
+    if (fileBuffer) {
+      const formData = new FormData()
+      formData.append('target', String(target).trim())
+      formData.append('message', String(message).slice(0, 4000))
+      formData.append('typing', String(Boolean(typing)))
+      if (parsedInboxId) formData.append('inboxid', String(parsedInboxId))
+      formData.append('file', new Blob([fileBuffer], { type: 'image/png' }), fileName)
+      requestBody = formData
+    } else {
+      const payload = {
+        target: String(target).trim(),
+        message: String(message).slice(0, 4000),
+        typing: Boolean(typing),
+      }
+      if (url) payload.url = url
+      if (parsedInboxId) payload.inboxid = parsedInboxId
+      headers['Content-Type'] = 'application/json'
+      requestBody = JSON.stringify(payload)
     }
 
     const response = await fetch(`${env.FONNTE_API_URL.replace(/\/$/, '')}/send`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: env.FONNTE_TOKEN.trim(),
-      },
-      body: JSON.stringify(payload),
+      headers,
+      body: requestBody,
       signal: controller.signal,
     })
 

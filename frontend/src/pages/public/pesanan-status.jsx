@@ -8,6 +8,7 @@ import {
   MapPin,
   MessageCircle,
   Phone,
+  QrCode,
   RefreshCw,
   Repeat2,
   Share2,
@@ -527,37 +528,46 @@ export function PesananStatus() {
                       Bayar tunai saat pesanan diterima atau diambil di depot.
                     </p>
                   ) : (
-                    <>
-                      {qrisEnabled ? (
-                        <div className="space-y-2 border-b border-line pb-3">
-                          <Button
-                            type="button"
-                            className="w-full"
-                            onClick={handlePay}
-                            loading={busyAction === 'pay'}
-                          >
-                            <Wallet aria-hidden="true" />
-                            {pendingPayment
-                              ? 'Lanjutkan pembayaran QRIS'
-                              : 'Bayar dengan QRIS'}
-                          </Button>
-                          <p className="text-[10.5px] leading-5 text-muted">
-                            {pendingPayment?.expiresAt
-                              ? `Tautan berlaku sampai ${formatDateTime(pendingPayment.expiresAt)}. `
-                              : ''}
-                            Status diperbarui otomatis setelah pembayaran berhasil.
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-line bg-surface p-4 shadow-xs">
+                        <div className="flex items-center gap-2 mb-3">
+                          <QrCode className="size-4 text-accent" aria-hidden="true" />
+                          <span className="text-xs font-semibold text-ink">
+                            Pembayaran QRIS Depot
+                          </span>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-white p-3">
+                          <img
+                            src="/qris.png"
+                            alt="QRIS Depot Air Minum"
+                            className="max-w-[210px] w-full h-auto rounded object-contain"
+                          />
+                          <p className="mt-2 text-center text-xs font-bold text-ink">
+                            A/N: RAFFA NAGOK
+                          </p>
+                          <p className="mt-0.5 text-center text-[10.5px] text-muted">
+                            Scan menggunakan m-banking atau e-wallet (BCA, Mandiri, BRI, GoPay, OVO, DANA, dll).
                           </p>
                         </div>
-                      ) : null}
+
+                        <div className="mt-3 rounded border border-brand-100 bg-brand-50/70 p-2.5 text-center">
+                          <span className="text-[10px] uppercase font-mono tracking-wider text-muted block">
+                            Total Tagihan
+                          </span>
+                          <span className="text-base font-bold text-brand-700">
+                            {formatRupiah(order.totalAmount || 0)}
+                          </span>
+                        </div>
+                      </div>
 
                       <div className="space-y-3">
                         <div>
                           <p className="label-mono text-[9px] text-muted">
-                            {qrisEnabled ? 'Atau transfer manual' : 'Transfer manual'}
+                            Unggah Bukti Pembayaran
                           </p>
-                          <p className="mt-1.5 text-[11.5px] leading-5 text-muted">
-                            Transfer ke rekening depot, lalu unggah bukti. Pesanan
-                            diproses setelah bukti diverifikasi.
+                          <p className="mt-1 text-[11.5px] leading-5 text-muted">
+                            Setelah melakukan pembayaran QRIS di atas, silakan unggah foto atau screenshot bukti transfer Anda di bawah ini agar pesanan segera diverifikasi oleh petugas depot.
                           </p>
                         </div>
 
@@ -617,7 +627,7 @@ export function PesananStatus() {
                           </div>
                         ) : null}
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               </div>

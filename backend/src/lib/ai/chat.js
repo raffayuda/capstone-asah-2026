@@ -77,7 +77,7 @@ export async function respondToMessage({ text, history, classification: provided
     '  2. Ukuran dan jumlah galon yang diinginkan (mis. Galon 19L atau 6L).',
     '  3. Apakah ingin diantar ke rumah atau diambil langsung di depot.',
     '  4. Jika ingin diantar, mintalah alamat lengkap pengantaran.',
-    '  5. Metode pembayaran: tanyakan apakah mau Tunai / COD (bayar langsung saat galon sampai atau saat diambil) atau Non-Tunai (Transfer Bank / QRIS). Beri tahu pelanggan bahwa jika memilih transfer, mereka bisa langsung mengirimkan foto struk/bukti transfer ke chat WhatsApp ini agar otomatis tercatat di sistem depot.',
+    '  5. Metode pembayaran: tanyakan apakah mau Tunai / COD (bayar langsung saat galon sampai atau saat diambil) atau Non-Tunai (Transfer Bank / QRIS). Beri tahu pelanggan bahwa depot menerima pembayaran QRIS atas nama RAFFA NAGOK (foto barcode QRIS akan dikirimkan oleh sistem), dan bukti transfer bisa langsung difoto dan dikirim ke chat WhatsApp ini.',
     '- Gunakan format Rupiah untuk harga resmi dari konteks (mis. Galon 19 Liter Rp 6.000, Galon 6 Liter Rp 4.000).',
   ].join('\n')
 
