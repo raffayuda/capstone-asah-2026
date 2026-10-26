@@ -58,17 +58,6 @@ export async function respondToMessage({ text, history, classification: provided
   // ada agar tidak memanggil layanan klasifikasi dua kali.
   const classification = providedClassification ?? (await classifyMessage(text))
 
-  if (classification.available && classification.needsClarification) {
-    return {
-      reply: CLARIFY_REPLY,
-      status: 'clarification',
-      classification,
-      model: null,
-      knowledgeSources: [],
-      usage: null,
-    }
-  }
-
   const knowledge = await loadKnowledgeBase()
   const context = buildKnowledgeContext({
     label: classification.available ? classification.label : null,
@@ -76,8 +65,19 @@ export async function respondToMessage({ text, history, classification: provided
     knowledge,
   })
 
+  const basePrompt = settings.systemPrompt || 'Kamu adalah asisten resmi Depot Air Minum Tirta Mandiri yang ramah dan solutif.'
+  const systemInstruction = [
+    basePrompt,
+    '\nKONTEKS RESMI DEPOT:\n' + context.text,
+    '\nPANDUAN INTERAKSI CERDAS & FLEKSIBEL:',
+    '- Jawab dalam bahasa Indonesia yang ramah, santun, hangat, dan luwes (tidak kaku seperti robot).',
+    '- Tanggapi sapaan atau obrolan santai (seperti "hello", "halo", "pagi", "siang", "min", "p") dengan menyapa balik dan menawarkan bantuan terkait depot air.',
+    '- Jika pelanggan ingin memesan atau mengisi galon, tanyakan ukuran yang diinginkan (Galon 19L atau 6L), berapa banyak, serta alamat pengantaran.',
+    '- Gunakan format Rupiah untuk harga resmi dari konteks (mis. Galon 19 Liter Rp 6.000, Galon 6 Liter Rp 4.000).',
+  ].join('\n')
+
   const messages = [
-    { role: 'system', content: `${settings.systemPrompt}\n\nKONTEKS:\n${context.text}` },
+    { role: 'system', content: systemInstruction },
     ...sanitizeHistory(history),
     { role: 'user', content: text },
   ]

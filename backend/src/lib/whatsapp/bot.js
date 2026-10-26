@@ -134,6 +134,11 @@ function isOwnNumber(sender) {
   return normalizePhone(sender) === device
 }
 
+function isFonnteEcho(body) {
+  if (!body) return false
+  return /sent via fonnte\.com/i.test(body)
+}
+
 /** Batas balasan per nomor per menit, jaring pengaman terakhir anti-loop. */
 async function isReplyBurstExceeded(sender) {
   const count = await prisma.whatsappMessage.count({
@@ -427,6 +432,18 @@ export async function handleInboundMessage(payload) {
   }
 
   const body = String(payload?.message ?? '').trim() || null
+
+  // --- Pengaman anti-loop: abaikan pesan milik sendiri / pantulan Fonnte sebelum dicatat ---
+  if (isOwnNumber(sender)) {
+    console.warn('[wa] dilewati: pesan berasal dari nomor device sendiri.')
+    return
+  }
+
+  if (isFonnteEcho(body) || (await isEchoOfOurReply(sender, body))) {
+    console.warn('[wa] dilewati: terdeteksi pantulan balasan sendiri (anti-loop).')
+    return
+  }
+
   const contactName = String(payload?.name ?? '').trim() || null
   const history = await loadHistory(sender, env.WA_HISTORY_LIMIT)
 
@@ -506,7 +523,7 @@ export async function handleInboundMessage(payload) {
     if (draft.items.length > 0) {
       intent = 'pemesanan'
     }
-    const isOrder = intent === 'pemesanan' || draft.items.length > 0
+    const isOrder = draft.items.length > 0
 
     if (isOrder && !proofOrder) {
       try {
@@ -533,17 +550,6 @@ export async function handleInboundMessage(payload) {
 
   // Bot nonaktif: pesan tetap tercatat di dashboard, tetapi tidak dibalas.
   if (!isWhatsappEnabled()) return
-
-  // --- Pengaman anti-loop -------------------------------------------------
-  if (isOwnNumber(sender)) {
-    console.warn('[wa] dilewati: pesan berasal dari nomor device sendiri.')
-    return
-  }
-
-  if (await isEchoOfOurReply(sender, body)) {
-    console.warn('[wa] dilewati: terdeteksi pantulan balasan sendiri (anti-loop).')
-    return
-  }
 
   if (await isReplyBurstExceeded(sender)) {
     console.error(

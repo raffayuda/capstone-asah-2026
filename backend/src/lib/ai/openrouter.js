@@ -125,60 +125,91 @@ export async function chatCompletion({ model, messages, temperature, maxTokens }
     )
   }
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), env.OPENROUTER_TIMEOUT_MS)
+  const primaryModel = model || env.OPENROUTER_MODEL || 'openrouter/free'
+  const fallbackModel = 'openrouter/free'
+
+  async function executeCall(targetModel) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), env.OPENROUTER_TIMEOUT_MS)
+
+    try {
+      const response = await fetch(`${env.OPENROUTER_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          model: targetModel,
+          messages,
+          temperature,
+          max_tokens: maxTokens,
+          include_reasoning: false,
+        }),
+        signal: controller.signal,
+      })
+
+      if (!response.ok) {
+        throw mapUpstreamError(response.status, await response.text())
+      }
+
+      const payload = await response.json()
+      const choice = payload?.choices?.[0]
+
+      let rawText = choice?.message?.content || choice?.message?.reasoning
+      if (!rawText || typeof rawText !== 'string') {
+        throw new ApiError(
+          502,
+          'AI_EMPTY_RESPONSE',
+          'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
+        )
+      }
+
+      let content = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+      if (/^Here'?s a thinking process:/i.test(content)) {
+        const parts = content.split(/(?:final answer|draft response|jawaban akhir|response:)/i)
+        if (parts.length > 1) {
+          content = parts[parts.length - 1].replace(/^[:\s"'\-]+/i, '').replace(/["'\s\-]+$/i, '').trim()
+        }
+      }
+      content = content || rawText.trim()
+
+      return {
+        content,
+        model: payload?.model ?? targetModel,
+        finishReason: choice?.finish_reason ?? null,
+        usage: payload?.usage
+          ? {
+              promptTokens: payload.usage.prompt_tokens ?? null,
+              completionTokens: payload.usage.completion_tokens ?? null,
+              totalTokens: payload.usage.total_tokens ?? null,
+            }
+          : null,
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error
+      console.error('[openrouter fetch error]:', error?.message, error?.cause)
+      if (error?.name === 'AbortError') {
+        throw new ApiError(
+          504,
+          'AI_TIMEOUT',
+          'Model generatif tidak merespons tepat waktu. Coba lagi atau ganti model yang lebih cepat.',
+        )
+      }
+      throw new ApiError(502, 'AI_UNREACHABLE', `Tidak dapat menghubungi OpenRouter: ${error?.message || ''}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   try {
-    const response = await fetch(`${env.OPENROUTER_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-      }),
-      signal: controller.signal,
-    })
-
-    if (!response.ok) {
-      throw mapUpstreamError(response.status, await response.text())
-    }
-
-    const payload = await response.json()
-    const choice = payload?.choices?.[0]
-
-    if (!choice?.message?.content) {
-      throw new ApiError(
-        502,
-        'AI_EMPTY_RESPONSE',
-        'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
-      )
-    }
-
-    return {
-      content: String(choice.message.content).trim(),
-      model: payload?.model ?? model,
-      finishReason: choice?.finish_reason ?? null,
-      usage: payload?.usage
-        ? {
-            promptTokens: payload.usage.prompt_tokens ?? null,
-            completionTokens: payload.usage.completion_tokens ?? null,
-            totalTokens: payload.usage.total_tokens ?? null,
-          }
-        : null,
-    }
+    return await executeCall(primaryModel)
   } catch (error) {
-    if (error instanceof ApiError) throw error
-    if (error?.name === 'AbortError') {
-      throw new ApiError(
-        504,
-        'AI_TIMEOUT',
-        'Model generatif tidak merespons tepat waktu. Coba lagi atau ganti model yang lebih cepat.',
-      )
+    // Jika model utama kehabisan saldo (402) atau tidak ditemukan dan belum memakai fallback, coba otomatis dengan model free
+    if (
+      (error?.status === 402 || error?.code === 'AI_INSUFFICIENT_CREDIT' || error?.code === 'AI_MODEL_NOT_FOUND') &&
+      primaryModel !== fallbackModel
+    ) {
+      console.warn(`[ai] model ${primaryModel} gagal (${error.message}), beralih ke model fallback: ${fallbackModel}`)
+      return await executeCall(fallbackModel)
     }
-    throw new ApiError(502, 'AI_UNREACHABLE', 'Tidak dapat menghubungi OpenRouter.')
-  } finally {
-    clearTimeout(timer)
+    throw error
   }
 }
