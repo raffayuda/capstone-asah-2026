@@ -82,8 +82,9 @@ export async function respondToMessage({ text, history, classification: provided
     '  * JANGAN mengulang pertanyaan yang sudah dijawab.',
     '  * JANGAN mengucapkan terima kasih seolah pesanan sudah selesai tercatat jika alamat, jumlah galon, atau metode bayar belum ada.',
     '- JIKA PELANGGAN MEMILIH ATAU BERTANYA NON-TUNAI / QRIS:',
-    '  * Jelaskan bahwa depot menerima QRIS atas nama RAFFA NAGOK dan foto barcode QRIS otomatis dikirimkan ke chat WhatsApp ini.',
-    '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat ini.',
+    '  * Jelaskan bahwa depot menerima QRIS atas nama RAFFA NAGOK.',
+    '  * Berikan tautan langsung untuk melihat barcode QRIS: ' + (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '') + '/qris.png',
+    '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat WhatsApp ini.',
   ].join('\n')
 
   const messages = [

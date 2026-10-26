@@ -701,7 +701,16 @@ export async function handleInboundMessage(payload) {
 
   // Hanya tempelkan nomor nota jika order benar-benar sudah ada dan tercatat lengkap di database
   if (order && order.orderNumber && env.WA_REPLY_MODE === 'ai' && isOrderReadyToCreate(order, contactName)) {
-    reply = `${reply}\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}. Petugas depot akan mengonfirmasi detail dan totalnya.`
+    const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+    const trackingUrl = order.accessToken ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}` : null
+    let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`
+    if (order.paymentMethod === 'NON_TUNAI') {
+      const qrisLink = trackingUrl || `${clientOrigin}/qris.png`
+      footer += `\n\n📌 Barcode QRIS (A/N: RAFFA NAGOK) dapat dilihat di sini:\n${qrisLink}\n\nSetelah transfer, foto bukti transfer bisa langsung dikirim ke chat ini. 🙏`
+    } else {
+      footer += ` Petugas depot akan mengonfirmasi detail dan totalnya.`
+    }
+    reply = `${reply}${footer}`
   }
 
   rememberSentBody(sender, reply)

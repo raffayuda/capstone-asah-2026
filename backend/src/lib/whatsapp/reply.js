@@ -1,4 +1,16 @@
+import { env } from '../../config/env.js'
 import { formatOpeningHours, formatRupiah } from '../ai/knowledge.js'
+
+function getTrackingUrl(order) {
+  if (!order?.orderNumber || !order?.accessToken) return null
+  const base = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+  return `${base}/pesanan/${order.orderNumber}?token=${order.accessToken}`
+}
+
+function getQrisImageUrl() {
+  const base = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+  return `${base}/qris.png`
+}
 
 /**
  * Balasan WhatsApp berbasis aturan (rule based).
@@ -102,10 +114,15 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
             '• Non-Tunai (Transfer / QRIS). Jika transfer, foto bukti transfer bisa langsung dikirim ke chat ini. 🙏',
           )
         } else if (order.paymentMethod === 'NON_TUNAI') {
+          const trackUrl = getTrackingUrl(order)
           lines.push(
             '',
-            'Kode QRIS (A/N: RAFFA NAGOK) telah kami lampirkan di atas.',
-            'Silakan scan dengan m-banking / e-wallet Anda, lalu kirimkan foto struk bukti transfer ke chat ini agar otomatis masuk ke sistem depot. 🙏',
+            'Kode QRIS (A/N: RAFFA NAGOK):',
+            trackUrl
+              ? `Silakan scan barcode QRIS atau buka rincian pesanan di sini:\n${trackUrl}`
+              : `Barcode QRIS dapat dilihat di sini:\n${getQrisImageUrl()}`,
+            '',
+            'Setelah transfer, silakan kirimkan foto bukti transfer ke chat WhatsApp ini agar otomatis masuk ke sistem depot. 🙏',
           )
         } else {
           lines.push(
