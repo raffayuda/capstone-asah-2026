@@ -434,7 +434,7 @@ export async function handleInboundMessage(payload) {
     ? await classifyMessage(body)
     : { available: false, reason: 'Pesan tanpa teks.' }
 
-  const intent = resolveIntent(body ?? '', classification)
+  let intent = resolveIntent(body ?? '', classification)
 
   const inbound = await prisma.whatsappMessage
     .create({
@@ -503,6 +503,9 @@ export async function handleInboundMessage(payload) {
       orderBy: { createdAt: 'asc' },
     })
     const draft = body ? parseOrderDraft({ message: body, products }) : { items: [] }
+    if (draft.items.length > 0) {
+      intent = 'pemesanan'
+    }
     const isOrder = intent === 'pemesanan' || draft.items.length > 0
 
     if (isOrder && !proofOrder) {
@@ -517,7 +520,10 @@ export async function handleInboundMessage(payload) {
         order = result.order
         await prisma.whatsappMessage.update({
           where: { id: inbound.id },
-          data: { orderId: order.id },
+          data: {
+            orderId: order.id,
+            classificationLabel: 'pemesanan',
+          },
         })
       } catch (error) {
         console.error('[wa] gagal memproses draf pesanan:', error?.message)

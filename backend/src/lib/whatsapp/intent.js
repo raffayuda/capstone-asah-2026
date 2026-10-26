@@ -9,15 +9,6 @@
 
 const RULES = [
   {
-    intent: 'pemesanan',
-    patterns: [
-      /\bmau\s+(?:pesan|pesen|order|beli|ambil|minta)\b/,
-      /\b(?:pesan|pesen|order)\b/,
-      /\bbeli\b/,
-      /\b(?:kirim|antar|diantar|dikirim)\b[^.]*\b(?:galon|air)\b/,
-    ],
-  },
-  {
     intent: 'keluhan',
     patterns: [
       /\bkomplain\b|\bcomplaint\b|\bkecewa\b/,
@@ -58,6 +49,20 @@ const RULES = [
       /\b(?:jam\s+)?(?:dekat|patokan|maps)\b/,
     ],
   },
+  {
+    intent: 'pemesanan',
+    patterns: [
+      /\b(?:saya\s+)?mau\s+(?:pesan|pesen|order|beli|ambil|minta|yang|isi\s?ulang|\d+|galon)\b/,
+      /\b(?:pesan|pesen|order|beli)\b/,
+      /\b(?:kirim|antar|diantar|dikirim)\b/,
+      /\b(?:pilih|ambil)\s+(?:yang\s+)?(?:\d+|galon)/,
+      /\b(?:saya\s+)?mau\s+yang\b/,
+      /\b(?:yang|isi)\s+\d+\s*(?:liter|l)\b/,
+      /\b\d+\s*(?:galon|liter|l)\b/,
+      /\b(?:mau|pesan|pesen|order|beli|minta)\s+isi\s?ulang\b/,
+      /\bisi\s?ulang\s+\d+/,
+    ],
+  },
 ]
 
 /** Kembalikan maksud pesan berdasarkan kata kunci, atau null bila tidak yakin. */
@@ -80,6 +85,8 @@ export function detectIntentByRules(text) {
  * Prioritas: label spesifik dari model > aturan kata kunci > 'lainnya'.
  */
 export function resolveIntent(text, classification) {
+  const ruleIntent = detectIntentByRules(text)
+
   const modelLabel =
     classification?.available && !classification?.needsClarification
       ? classification.label
@@ -87,7 +94,13 @@ export function resolveIntent(text, classification) {
 
   if (modelLabel && modelLabel !== 'lainnya') return modelLabel
 
-  return detectIntentByRules(text) ?? 'lainnya'
+  if (ruleIntent) return ruleIntent
+
+  if (classification?.available && classification.label && classification.label !== 'lainnya') {
+    return classification.label
+  }
+
+  return 'lainnya'
 }
 
 export const INTENTS = [

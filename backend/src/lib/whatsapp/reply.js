@@ -53,7 +53,22 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
     }
 
     case 'pemesanan': {
-      if (order) {
+      if (order && order.items && order.items.length > 0) {
+        lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor ${order.orderNumber}:`)
+        for (const item of order.items) {
+          const name = item.productNameSnapshot || item.productName || 'Galon'
+          lines.push(`• ${item.quantity}x ${name}`)
+        }
+        if (order.totalAmount) {
+          lines.push(`Total: ${formatRupiah(order.totalAmount)}`)
+        }
+        if (order.address) {
+          lines.push(`Alamat pengantaran: ${order.address}`)
+          lines.push('', 'Petugas depot akan segera mengonfirmasi dan memproses pengantaran. Mohon ditunggu ya kak 🙏')
+        } else {
+          lines.push('', 'Bisa infokan alamat pengantaran dan apakah mau bayar tunai / transfer?')
+        }
+      } else if (order) {
         lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor ${order.orderNumber}.`)
         lines.push(
           'Petugas depot akan mengonfirmasi jumlah, total, dan jadwal pengantaran sebelum pesanan diproses.',
@@ -61,7 +76,7 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
       } else {
         lines.push('Baik, kami bantu proses pemesanan.')
         lines.push(
-          'Mohon sebutkan: jumlah galon, jenis layanan, dan alamat pengantaran. Contoh: "pesan 2 galon 19 liter, antar ke Jalan Melati 5".',
+          'Mohon sebutkan: jumlah galon, jenis layanan (19L / 6L), dan alamat pengantaran. Contoh: "pesan 2 galon 19 liter, antar ke Jalan Melati 5".',
         )
       }
       break

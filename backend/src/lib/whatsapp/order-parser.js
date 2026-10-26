@@ -22,7 +22,7 @@ const NUMBER_WORDS = {
   setengah: 1,
 }
 
-const QUANTITY_VERBS = '(?:pesan|pesen|order|beli|kirim|minta|butuh|tambah|ambil)'
+const QUANTITY_VERBS = '(?:pesan|pesen|order|beli|kirim|minta|butuh|tambah|ambil|mau|ingin)'
 const MAX_QUANTITY = 999
 
 function normalize(text) {
@@ -113,14 +113,30 @@ export function parseOrderDraft({ message, products }) {
     }
   }
 
-  // 2) Bila belum ada, cocokkan berdasarkan ukuran (mis. "19 liter").
+  // 2) Bila belum ada, cocokkan berdasarkan ukuran (mis. "6 liter", "19 liter", "6L", "19L").
   if (matched.length === 0) {
-    const sizeMatch = text.match(/(\d{1,3})\s*(?:liter|l)\b/)
+    const sizeMatch = text.match(/\b(\d{1,3})\s*(?:liter|l)?\b/)
     if (sizeMatch) {
-      const candidates = products.filter((product) => normalize(product.name).includes(sizeMatch[1]))
+      const targetSize = sizeMatch[1]
+      const candidates = products.filter((product) => {
+        const prodNormalized = normalize(product.name)
+        return new RegExp(`\\b${targetSize}\\s*(?:liter|l)?\\b`).test(prodNormalized)
+      })
       if (candidates.length === 1) {
         matched.push({ product: candidates[0], quantity: findQuantity(text, sizeMatch[0]) })
       }
+    }
+  }
+
+  // 3) Bila menyebut galon / isi ulang tanpa menyebut ukuran, default ke produk 19L
+  if (matched.length === 0 && products.length > 0) {
+    const gallonPattern = /\b(\d{1,3})\s*(?:galon|isi\s?ulang)\b/
+    const verbGallonPattern = new RegExp(`${QUANTITY_VERBS}\\s+(?:(\\d{1,3})\\s+)?(?:galon|isi\\s?ulang)\\b`)
+    const match = text.match(gallonPattern) || text.match(verbGallonPattern)
+    if (match || /\b(?:galon|isi\s?ulang)\b/.test(text)) {
+      const defaultProduct = products.find((p) => /19\s*(?:liter|l)/i.test(p.name)) || products[0]
+      const qty = match && match[1] ? clampQuantity(Number(match[1])) || 1 : findQuantity(text, null)
+      matched.push({ product: defaultProduct, quantity: qty })
     }
   }
 

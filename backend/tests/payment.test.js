@@ -99,6 +99,14 @@ before(async () => {
 })
 
 after(async () => {
+  if (testProduct?.id) {
+    await prisma.product.deleteMany({ where: { id: testProduct.id } })
+  }
+  if (ownerUser?.id) {
+    await prisma.session.deleteMany({ where: { userId: ownerUser.id } })
+    await prisma.account.deleteMany({ where: { userId: ownerUser.id } })
+    await prisma.user.deleteMany({ where: { id: ownerUser.id } })
+  }
   mockServer.close()
 })
 
