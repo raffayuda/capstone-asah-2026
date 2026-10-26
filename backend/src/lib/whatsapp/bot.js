@@ -38,7 +38,7 @@ const FALLBACK_REPLY =
 
 const ATTACHMENT_REPLY =
   'Terima kasih, lampiran Anda sudah kami terima dan akan diperiksa petugas depot.\n' +
-  'Mohon tunggu konfirmasi dari kami.'
+  'Jika ini merupakan bukti transfer pembayaran, silakan sebutkan detail pesanan Anda (jumlah galon & atas nama siapa) agar dapat segera kami cocokkan. 🙏'
 
 const OPEN_ORDER_WINDOW_MS = 60 * 60 * 1000
 
@@ -225,7 +225,7 @@ async function findActiveOrderForProof(sender) {
     where: {
       customerPhone: { in: [sender, phone] },
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
-      paymentStatus: { in: ['BELUM_BAYAR', 'MENUNGGU_VERIFIKASI'] },
+      paymentStatus: { in: ['BELUM_BAYAR', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PEMBAYARAN'] },
     },
     orderBy: { createdAt: 'desc' },
   })
@@ -261,7 +261,10 @@ async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
 
     await tx.order.update({
       where: { id: orderId },
-      data: { paymentStatus: 'MENUNGGU_VERIFIKASI' },
+      data: {
+        paymentStatus: 'MENUNGGU_VERIFIKASI',
+        paymentMethod: 'NON_TUNAI',
+      },
     })
 
     await tx.orderEvent.create({
@@ -303,19 +306,23 @@ async function createDraftOrder({ message, sender, contactName, products }) {
     : null
 
   const phone = normalizePhone(sender)
+  const resolvedCustomerName = draft.customerName || contactName || null
   const customer = await prisma.customer.upsert({
     where: { phone },
-    update: { ...(contactName ? { name: contactName } : {}) },
-    create: { phone, name: contactName || null, address: draft.address ?? null },
+    update: { ...(resolvedCustomerName ? { name: resolvedCustomerName } : {}) },
+    create: { phone, name: resolvedCustomerName, address: draft.address ?? null },
   })
+
+  const fulfillmentType = draft.fulfillmentType || (draft.address ? 'DELIVERY' : 'PICKUP')
 
   const order = await prisma.order.create({
     data: {
       orderNumber,
       source: 'WHATSAPP',
       status: 'BARU',
+      fulfillmentType,
       customerId: customer.id,
-      customerName: contactName || null,
+      customerName: resolvedCustomerName,
       customerPhone: sender,
       address: draft.address,
       notes: draft.notes,
@@ -340,10 +347,25 @@ async function processOrUpdateDraftOrder({ message, sender, contactName, product
   const existing = await findOpenOrder(sender)
   if (existing) {
     const updates = {}
+    if (draft.customerName && (!existing.customerName || existing.customerName !== draft.customerName)) {
+      updates.customerName = draft.customerName
+      if (existing.customerId) {
+        await prisma.customer
+          .update({
+            where: { id: existing.customerId },
+            data: { name: draft.customerName },
+          })
+          .catch(() => {})
+      }
+    }
+    if (draft.fulfillmentType && existing.fulfillmentType !== draft.fulfillmentType) {
+      updates.fulfillmentType = draft.fulfillmentType
+    }
     if (draft.address && (!existing.address || existing.address !== draft.address)) {
       updates.address = draft.address
+      updates.fulfillmentType = 'DELIVERY'
     }
-    if (draft.paymentMethod && !existing.paymentMethod) {
+    if (draft.paymentMethod && existing.paymentMethod !== draft.paymentMethod) {
       updates.paymentMethod = draft.paymentMethod
     }
 
@@ -392,13 +414,20 @@ async function downloadAttachment({ messageId, url, extension }) {
     const response = await fetch(url, { signal: controller.signal })
     if (!response.ok) return null
 
-    const mimeType = response.headers.get('content-type') ?? ''
-    if (!mimeType.startsWith('image/')) return null
+    let mimeType = response.headers.get('content-type') ?? ''
+    const ext = sanitizeExtension(extension, mimeType)
+    const isImageExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext)
+    const isImageMime = mimeType.startsWith('image/')
+
+    if (!isImageMime && !isImageExt) return null
+    if (!isImageMime) {
+      mimeType = `image/${ext === 'jpg' ? 'jpeg' : ext}`
+    }
 
     const buffer = Buffer.from(await response.arrayBuffer())
     if (buffer.length === 0 || buffer.length > env.WA_MEDIA_MAX_BYTES) return null
 
-    const fileName = `${crypto.randomUUID()}.${sanitizeExtension(extension, mimeType)}`
+    const fileName = `${crypto.randomUUID()}.${ext || 'jpg'}`
     fs.writeFileSync(path.join(mediaRoot, fileName), buffer)
 
     await prisma.whatsappMessage.update({
@@ -453,6 +482,9 @@ export async function handleInboundMessage(payload) {
 
   let intent = resolveIntent(body ?? '', classification)
 
+  const rawMediaUrl = payload?.url || payload?.file
+  const mediaUrl = rawMediaUrl ? String(rawMediaUrl) : null
+
   const inbound = await prisma.whatsappMessage
     .create({
       data: {
@@ -466,7 +498,7 @@ export async function handleInboundMessage(payload) {
             ? String(payload.inboxid)
             : null,
         dedupeKey,
-        mediaUrl: payload?.url ? String(payload.url) : null,
+        mediaUrl,
         classificationLabel: classification.available
           ? classification.label
           : `rules:${intent}`,
@@ -481,10 +513,10 @@ export async function handleInboundMessage(payload) {
   if (!inbound) return
 
   let attachment = null
-  if (payload?.url) {
+  if (mediaUrl) {
     attachment = await downloadAttachment({
       messageId: inbound.id,
-      url: String(payload.url),
+      url: mediaUrl,
       extension: payload?.extension,
     })
   }
@@ -520,12 +552,22 @@ export async function handleInboundMessage(payload) {
       orderBy: { createdAt: 'asc' },
     })
     const draft = body ? parseOrderDraft({ message: body, products }) : { items: [] }
-    if (draft.items.length > 0) {
+    const existing = await findOpenOrder(sender)
+    const hasOrderUpdate =
+      existing &&
+      (draft.customerName ||
+        draft.fulfillmentType ||
+        draft.address ||
+        draft.paymentMethod ||
+        draft.items.length > 0)
+
+    if (draft.items.length > 0 || hasOrderUpdate) {
       intent = 'pemesanan'
     }
-    const isOrder = draft.items.length > 0
 
-    if (isOrder && !proofOrder) {
+    const shouldProcess = (draft.items.length > 0 || hasOrderUpdate) && !proofOrder
+
+    if (shouldProcess) {
       try {
         const result = await processOrUpdateDraftOrder({
           message: body ?? '',

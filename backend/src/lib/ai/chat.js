@@ -72,7 +72,12 @@ export async function respondToMessage({ text, history, classification: provided
     '\nPANDUAN INTERAKSI CERDAS & FLEKSIBEL:',
     '- Jawab dalam bahasa Indonesia yang ramah, santun, hangat, dan luwes (tidak kaku seperti robot).',
     '- Tanggapi sapaan atau obrolan santai (seperti "hello", "halo", "pagi", "siang", "min", "p") dengan menyapa balik dan menawarkan bantuan terkait depot air.',
-    '- Jika pelanggan ingin memesan atau mengisi galon, tanyakan ukuran yang diinginkan (Galon 19L atau 6L), berapa banyak, serta alamat pengantaran.',
+    '- Jika pelanggan ingin memesan atau mengisi galon, selalu tanyakan/pastikan hal-hal berikut:',
+    '  1. Atas nama siapa pemesanannya.',
+    '  2. Ukuran dan jumlah galon yang diinginkan (mis. Galon 19L atau 6L).',
+    '  3. Apakah ingin diantar ke rumah atau diambil langsung di depot.',
+    '  4. Jika ingin diantar, mintalah alamat lengkap pengantaran.',
+    '  5. Metode pembayaran: tanyakan apakah mau Tunai / COD (bayar langsung saat galon sampai atau saat diambil) atau Non-Tunai (Transfer Bank / QRIS). Beri tahu pelanggan bahwa jika memilih transfer, mereka bisa langsung mengirimkan foto struk/bukti transfer ke chat WhatsApp ini agar otomatis tercatat di sistem depot.',
     '- Gunakan format Rupiah untuk harga resmi dari konteks (mis. Galon 19 Liter Rp 6.000, Galon 6 Liter Rp 4.000).',
   ].join('\n')
 

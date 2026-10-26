@@ -54,29 +54,79 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
 
     case 'pemesanan': {
       if (order && order.items && order.items.length > 0) {
-        lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor ${order.orderNumber}:`)
+        lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor #${order.orderNumber}:`)
+        if (order.customerName) {
+          lines.push(`• Atas nama: ${order.customerName}`)
+        }
         for (const item of order.items) {
           const name = item.productNameSnapshot || item.productName || 'Galon'
           lines.push(`• ${item.quantity}x ${name}`)
         }
         if (order.totalAmount) {
-          lines.push(`Total: ${formatRupiah(order.totalAmount)}`)
+          lines.push(`• Total: ${formatRupiah(order.totalAmount)}`)
         }
-        if (order.address) {
-          lines.push(`Alamat pengantaran: ${order.address}`)
-          lines.push('', 'Petugas depot akan segera mengonfirmasi dan memproses pengantaran. Mohon ditunggu ya kak 🙏')
+
+        const isDelivery = order.fulfillmentType === 'DELIVERY' || Boolean(order.address)
+        const isPickup = order.fulfillmentType === 'PICKUP'
+
+        if (isDelivery) {
+          lines.push('• Metode: Diantar')
+          if (order.address) {
+            lines.push(`• Alamat: ${order.address}`)
+          }
+        } else if (isPickup) {
+          lines.push('• Metode: Diambil sendiri di depot')
+        }
+
+        if (order.paymentMethod === 'TUNAI') {
+          lines.push('• Pembayaran: Tunai / COD')
+        } else if (order.paymentMethod === 'NON_TUNAI') {
+          lines.push('• Pembayaran: Non-Tunai (Transfer / QRIS)')
+        }
+
+        const missing = []
+        if (!order.customerName) missing.push('atas nama siapa')
+        if (!isDelivery && !isPickup) missing.push('mau diantar atau diambil di depot')
+        if (isDelivery && !order.address) missing.push('alamat lengkap pengantaran')
+        if (!order.paymentMethod) missing.push('metode pembayaran (Tunai/COD atau Non-Tunai/Transfer)')
+
+        if (missing.length > 0) {
+          lines.push('', `Boleh infokan ${missing.join(', ')} kak?`)
+        }
+
+        if (!order.paymentMethod) {
+          lines.push(
+            '',
+            'Metode pembayaran:',
+            '• Tunai / COD (bayar langsung saat galon sampai / diambil)',
+            '• Non-Tunai (Transfer / QRIS). Jika transfer, foto bukti transfer bisa langsung dikirim ke chat ini. 🙏',
+          )
+        } else if (order.paymentMethod === 'NON_TUNAI') {
+          lines.push(
+            '',
+            'Untuk pembayaran Non-Tunai, foto bukti transfer bisa langsung dikirim ke chat ini agar otomatis masuk ke sistem verifikasi depot. 🙏',
+          )
         } else {
-          lines.push('', 'Bisa infokan alamat pengantaran dan apakah mau bayar tunai / transfer?')
+          lines.push(
+            '',
+            'Pembayaran Tunai / COD bisa diserahkan saat galon diantar atau saat diambil di depot ya kak. 🙏',
+          )
         }
       } else if (order) {
-        lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor ${order.orderNumber}.`)
+        lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor #${order.orderNumber}.`)
         lines.push(
-          'Petugas depot akan mengonfirmasi jumlah, total, dan jadwal pengantaran sebelum pesanan diproses.',
+          'Mohon infokan atas nama siapa, mau diantar atau diambil di depot, jumlah galon, serta metode pembayaran (Tunai/COD atau Non-Tunai/Transfer) kak.',
         )
       } else {
-        lines.push('Baik, kami bantu proses pemesanan.')
+        lines.push('Baik, kami bantu proses pemesanan galon.')
         lines.push(
-          'Mohon sebutkan: jumlah galon, jenis layanan (19L / 6L), dan alamat pengantaran. Contoh: "pesan 2 galon 19 liter, antar ke Jalan Melati 5".',
+          'Mohon sebutkan:',
+          '1. Atas nama siapa',
+          '2. Jumlah & jenis galon (19L / 6L)',
+          '3. Mau diantar (sertakan alamat) atau diambil di depot',
+          '4. Pembayaran: Tunai / COD atau Non-Tunai (Transfer/QRIS)',
+          '',
+          'Catatan: Jika transfer, Anda bisa langsung mengirimkan foto bukti transfer ke chat WhatsApp ini.',
         )
       }
       break

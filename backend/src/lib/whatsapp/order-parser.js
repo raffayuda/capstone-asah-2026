@@ -77,10 +77,10 @@ function findQuantity(text, anchor) {
 }
 
 function detectPaymentMethod(text) {
-  if (/\b(transfer|non\s?tunai|tf|qris|e\s?wallet|ovo|dana|gopay)\b/.test(text)) {
+  if (/\b(transfer|non\s?tunai|tf|qris|e\s?wallet|ovo|dana|gopay|spay|shopeepay|bank|m\s?banking)\b/i.test(text)) {
     return 'NON_TUNAI'
   }
-  if (/\b(tunai|cash|cod|bayar di tempat|bayar ditempat|bayar langsung)\b/.test(text)) {
+  if (/\b(tunai|cash|cod|bayar di tempat|bayar ditempat|bayar langsung|pas sampai|saat sampai)\b/i.test(text)) {
     return 'TUNAI'
   }
   return null
@@ -97,9 +97,42 @@ function extractAddress(message) {
   return value.slice(0, 300)
 }
 
+function extractCustomerName(message) {
+  const text = String(message ?? '').trim()
+  const patterns = [
+    /\b(?:atas\s+nama|a\/n|nama\s+pemesan|nama\s+saya|nama)\s*[:\-]?\s*([a-zA-Z\s'.]{2,40})/i,
+    /^(?:saya\s+)?([a-zA-Z\s'.]{2,30})\s*,\s*(?:alamat|jl|jalan|antar|ambil)/i,
+  ]
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) {
+      let name = match[1].replace(/\s+/g, ' ').trim()
+      const cutMatch = name.match(/^(.*?)(?:\s*[,;]|\s+\b(?:alamat|jl|jalan|antar|kirim|pesan|beli|nohp|no\s*hp|wa)\b)/i)
+      if (cutMatch && cutMatch[1].trim()) {
+        name = cutMatch[1].trim()
+      }
+      const ignored = ['galon', 'air', 'pesan', 'order', 'mau', 'isi', 'liter', 'transfer', 'tunai', 'antar', 'ambil']
+      if (name.length >= 2 && !ignored.includes(name.toLowerCase())) {
+        return name
+      }
+    }
+  }
+  return null
+}
+
+function detectFulfillmentType(text) {
+  if (/\b(antar|diantar|kirim|dikirim|delivery|kirimkan|ke\s+rumah)\b/i.test(text)) {
+    return 'DELIVERY'
+  }
+  if (/\b(ambil|diambil|pickup|pick\s?up|ambil\s+sendiri|ke\s+depot|datang\s+langsung)\b/i.test(text)) {
+    return 'PICKUP'
+  }
+  return null
+}
+
 /**
  * @param {{ message: string, products: Array<{id:string,name:string,price:number}> }} input
- * @returns {{ items: Array, paymentMethod: string|null, address: string|null, notes: string|null }}
+ * @returns {{ customerName: string|null, items: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
  */
 export function parseOrderDraft({ message, products }) {
   const text = normalize(message)
@@ -150,10 +183,15 @@ export function parseOrderDraft({ message, products }) {
     quantity: entry.quantity,
   }))
 
+  const address = extractAddress(message)
+  const fulfillmentType = detectFulfillmentType(text) || (address ? 'DELIVERY' : null)
+
   return {
+    customerName: extractCustomerName(message),
     items,
+    fulfillmentType,
     paymentMethod: detectPaymentMethod(text),
-    address: extractAddress(message),
+    address,
     notes: String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) || null,
   }
 }
