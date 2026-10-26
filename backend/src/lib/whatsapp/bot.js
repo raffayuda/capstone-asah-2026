@@ -184,28 +184,105 @@ async function loadHistory(sender, limit) {
     }))
 }
 
+const HANDOVER_WINDOW_MS = 30 * 60 * 1000 // 30 menit cooldown setelah admin manusia membalas
+const proofStorageRoot = resolveStorageDir(env.PROOF_STORAGE_DIR)
+
+async function isHumanAdminHandling(sender) {
+  const phone = normalizePhone(sender)
+  const recentHumanOut = await prisma.whatsappMessage.findFirst({
+    where: {
+      sender: { in: [sender, phone] },
+      direction: 'OUT',
+      classificationLabel: { not: 'BOT' },
+      createdAt: { gte: new Date(Date.now() - HANDOVER_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+  return Boolean(recentHumanOut)
+}
+
 async function findOpenOrder(sender) {
+  const phone = normalizePhone(sender)
   return prisma.order.findFirst({
     where: {
-      customerPhone: sender,
+      customerPhone: { in: [sender, phone] },
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
       createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+    include: { items: true },
+  })
+}
+
+async function findActiveOrderForProof(sender) {
+  const phone = normalizePhone(sender)
+  return prisma.order.findFirst({
+    where: {
+      customerPhone: { in: [sender, phone] },
+      status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
+      paymentStatus: { in: ['BELUM_BAYAR', 'MENUNGGU_VERIFIKASI'] },
     },
     orderBy: { createdAt: 'desc' },
   })
 }
 
-async function createDraftOrder({ message, sender, contactName }) {
+async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
+  const destPath = path.join(proofStorageRoot, fileName)
+  fs.writeFileSync(destPath, buffer)
+
+  await prisma.$transaction(async (tx) => {
+    await tx.orderPaymentProof.upsert({
+      where: { orderId },
+      update: {
+        storageKey: fileName,
+        originalFileName: `wa-${fileName}`,
+        mimeType,
+        fileSize: buffer.length,
+        uploadedAt: new Date(),
+        verificationStatus: 'UNVERIFIED',
+        verifiedAt: null,
+        verifiedById: null,
+        note: 'Bukti transfer dikirim via WhatsApp',
+      },
+      create: {
+        orderId,
+        storageKey: fileName,
+        originalFileName: `wa-${fileName}`,
+        mimeType,
+        fileSize: buffer.length,
+        note: 'Bukti transfer dikirim via WhatsApp',
+      },
+    })
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { paymentStatus: 'MENUNGGU_VERIFIKASI' },
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: 'BUKTI_DIUPLOAD',
+        note: 'Bukti transfer diunggah pelanggan via WhatsApp',
+        actorType: 'CUSTOMER',
+      },
+    })
+  })
+}
+
+async function createDraftOrder({ message, sender, contactName, products }) {
   const existing = await findOpenOrder(sender)
   if (existing) return { order: existing, created: false }
 
-  const products = await prisma.product.findMany({
-    where: { isActive: true },
-    select: { id: true, name: true, price: true },
-    orderBy: { createdAt: 'asc' },
-  })
+  const productList =
+    products ||
+    (await prisma.product.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, price: true },
+      orderBy: { createdAt: 'asc' },
+    }))
 
-  const draft = parseOrderDraft({ message, products })
+  const draft = parseOrderDraft({ message, products: productList })
   const orderNumber = await generateOrderNumber()
 
   const items = draft.items.map((item) => ({
@@ -220,8 +297,6 @@ async function createDraftOrder({ message, sender, contactName }) {
     ? items.reduce((sum, item) => sum + item.subtotal, 0)
     : null
 
-  // Satu identitas pelanggan per nomor telepon, agar pesanan WhatsApp ikut
-  // muncul pada riwayat pelanggan dan bisa dipesan ulang dari dashboard.
   const phone = normalizePhone(sender)
   const customer = await prisma.customer.upsert({
     where: { phone },
@@ -250,9 +325,49 @@ async function createDraftOrder({ message, sender, contactName }) {
         },
       },
     },
+    include: { items: true },
   })
 
   return { order, created: true }
+}
+
+async function processOrUpdateDraftOrder({ message, sender, contactName, products, draft }) {
+  const existing = await findOpenOrder(sender)
+  if (existing) {
+    const updates = {}
+    if (draft.address && (!existing.address || existing.address !== draft.address)) {
+      updates.address = draft.address
+    }
+    if (draft.paymentMethod && !existing.paymentMethod) {
+      updates.paymentMethod = draft.paymentMethod
+    }
+
+    const existingItems = existing.items || []
+    if (existingItems.length === 0 && draft.items.length > 0) {
+      const newItems = draft.items.map((item) => ({
+        orderId: existing.id,
+        productId: item.productId,
+        productNameSnapshot: item.productName,
+        unitPriceSnapshot: item.unitPrice,
+        quantity: item.quantity,
+        subtotal: item.unitPrice * item.quantity,
+      }))
+      await prisma.orderItem.createMany({ data: newItems })
+      updates.totalAmount = newItems.reduce((sum, i) => sum + (i.subtotal ?? 0), 0)
+    }
+
+    if (Object.keys(updates).length > 0) {
+      const updatedOrder = await prisma.order.update({
+        where: { id: existing.id },
+        data: updates,
+        include: { items: true },
+      })
+      return { order: updatedOrder, created: false }
+    }
+    return { order: existing, created: false }
+  }
+
+  return createDraftOrder({ message, sender, contactName, products })
 }
 
 function sanitizeExtension(extension, mimeType) {
@@ -270,13 +385,13 @@ async function downloadAttachment({ messageId, url, extension }) {
 
   try {
     const response = await fetch(url, { signal: controller.signal })
-    if (!response.ok) return
+    if (!response.ok) return null
 
     const mimeType = response.headers.get('content-type') ?? ''
-    if (!mimeType.startsWith('image/')) return
+    if (!mimeType.startsWith('image/')) return null
 
     const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length === 0 || buffer.length > env.WA_MEDIA_MAX_BYTES) return
+    if (buffer.length === 0 || buffer.length > env.WA_MEDIA_MAX_BYTES) return null
 
     const fileName = `${crypto.randomUUID()}.${sanitizeExtension(extension, mimeType)}`
     fs.writeFileSync(path.join(mediaRoot, fileName), buffer)
@@ -285,8 +400,10 @@ async function downloadAttachment({ messageId, url, extension }) {
       where: { id: messageId },
       data: { mediaStorageKey: fileName, mediaMimeType: mimeType, mediaSize: buffer.length },
     })
+
+    return { fileName, mimeType, buffer }
   } catch {
-    // Lampiran bersifat opsional; kegagalan unduh tidak boleh menghentikan alur.
+    return null
   } finally {
     clearTimeout(timer)
   }
@@ -317,8 +434,6 @@ export async function handleInboundMessage(payload) {
     ? await classifyMessage(body)
     : { available: false, reason: 'Pesan tanpa teks.' }
 
-  // Maksud pesan: label dari model ML bila yakin, jika tidak dari aturan kata
-  // kunci. Dengan begitu bot tetap berfungsi tanpa layanan klasifikasi.
   const intent = resolveIntent(body ?? '', classification)
 
   const inbound = await prisma.whatsappMessage
@@ -342,39 +457,88 @@ export async function handleInboundMessage(payload) {
       },
     })
     .catch((error) => {
-      // P2002 = pelanggaran unique. Artinya webhook ini percobaan ulang Fonnte
-      // untuk pesan yang sudah diproses; hentikan tanpa membalas lagi.
       if (error?.code === 'P2002') return null
       throw error
     })
 
   if (!inbound) return
 
+  let attachment = null
   if (payload?.url) {
-    await downloadAttachment({
+    attachment = await downloadAttachment({
       messageId: inbound.id,
       url: String(payload.url),
       extension: payload?.extension,
     })
   }
 
+  // 1) Otomatis deteksi bukti transfer jika ada foto struk dan pesanan aktif
+  let proofOrder = null
+  if (attachment) {
+    proofOrder = await findActiveOrderForProof(sender)
+    if (proofOrder) {
+      try {
+        await attachWhatsappProof({
+          orderId: proofOrder.id,
+          fileName: attachment.fileName,
+          mimeType: attachment.mimeType,
+          buffer: attachment.buffer,
+        })
+        await prisma.whatsappMessage.update({
+          where: { id: inbound.id },
+          data: { orderId: proofOrder.id },
+        })
+      } catch (err) {
+        console.error('[wa] gagal melampirkan bukti transfer otomatis:', err?.message)
+      }
+    }
+  }
+
+  // 2) Ekstraksi pesanan dari percakapan (baik saat chat bot maupun chat admin asli)
+  let order = proofOrder
+  if (env.WA_AUTO_ORDER) {
+    const products = await prisma.product.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, price: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const draft = body ? parseOrderDraft({ message: body, products }) : { items: [] }
+    const isOrder = intent === 'pemesanan' || draft.items.length > 0
+
+    if (isOrder && !proofOrder) {
+      try {
+        const result = await processOrUpdateDraftOrder({
+          message: body ?? '',
+          sender,
+          contactName,
+          products,
+          draft,
+        })
+        order = result.order
+        await prisma.whatsappMessage.update({
+          where: { id: inbound.id },
+          data: { orderId: order.id },
+        })
+      } catch (error) {
+        console.error('[wa] gagal memproses draf pesanan:', error?.message)
+      }
+    }
+  }
+
   // Bot nonaktif: pesan tetap tercatat di dashboard, tetapi tidak dibalas.
   if (!isWhatsappEnabled()) return
 
   // --- Pengaman anti-loop -------------------------------------------------
-  // 1) Pesan dari nomor device sendiri tidak pernah dibalas.
   if (isOwnNumber(sender)) {
     console.warn('[wa] dilewati: pesan berasal dari nomor device sendiri.')
     return
   }
 
-  // 2) Pesan yang isinya sama dengan balasan kita baru-baru ini = pantulan.
   if (await isEchoOfOurReply(sender, body)) {
     console.warn('[wa] dilewati: terdeteksi pantulan balasan sendiri (anti-loop).')
     return
   }
 
-  // 3) Jaring pengaman terakhir: batasi jumlah balasan per nomor per menit.
   if (await isReplyBurstExceeded(sender)) {
     console.error(
       `[wa] dilewati: batas ${env.WA_MAX_REPLIES_PER_MINUTE} balasan/menit untuk nomor ini tercapai.`,
@@ -382,19 +546,38 @@ export async function handleInboundMessage(payload) {
     return
   }
 
-  let order = null
+  // 3) Fitur Human Handover: Jika admin manusia sedang mengambil alih obrolan, bot TIDAK membalas
+  const isHumanHandling = await isHumanAdminHandling(sender)
+  if (isHumanHandling) {
+    console.log(`[wa] percakapan dengan ${sender} sedang ditangani admin manusia; bot tidak membalas.`)
+    return
+  }
 
-  if (env.WA_AUTO_ORDER && intent === 'pemesanan') {
+  // 4) Balasan otomatis jika bukti transfer berhasil diterima
+  if (proofOrder) {
+    const proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
+    rememberSentBody(sender, proofReply)
     try {
-      const result = await createDraftOrder({ message: body ?? '', sender, contactName })
-      order = result.order
-      await prisma.whatsappMessage.update({
-        where: { id: inbound.id },
-        data: { orderId: order.id },
+      await sendWhatsappMessage({
+        target: sender,
+        message: proofReply,
+        inboxId: payload?.inboxid ?? null,
       })
-    } catch (error) {
-      console.error('[wa] gagal membuat draf pesanan:', error?.message)
+      await prisma.whatsappMessage.create({
+        data: {
+          direction: 'OUT',
+          device: payload?.device ? String(payload.device) : null,
+          sender,
+          contactName,
+          body: proofReply,
+          orderId: proofOrder.id,
+          classificationLabel: 'BOT',
+        },
+      })
+    } catch (err) {
+      console.error('[wa] gagal mengirim konfirmasi bukti transfer:', err?.message)
     }
+    return
   }
 
   let reply
@@ -425,14 +608,10 @@ export async function handleInboundMessage(payload) {
     }
   }
 
-  // Mode AI tidak menyebut nomor pesanan, jadi tambahkan di sini. Mode aturan
-  // sudah menyertakannya pada templat pemesanan.
   if (order && env.WA_REPLY_MODE === 'ai') {
     reply = `${reply}\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}. Petugas depot akan mengonfirmasi detail dan totalnya.`
   }
 
-  // Catat lebih dulu agar pantulan yang datang cepat tetap terdeteksi, bahkan
-  // sebelum baris OUT tersimpan di database.
   rememberSentBody(sender, reply)
 
   try {
@@ -450,6 +629,7 @@ export async function handleInboundMessage(payload) {
         contactName,
         body: reply,
         orderId: order?.id ?? null,
+        classificationLabel: 'BOT',
       },
     })
   } catch (error) {

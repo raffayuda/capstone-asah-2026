@@ -426,6 +426,7 @@ router.post(
         sender: req.body.target,
         body: req.body.message,
         contactName: req.auth.user.name,
+        classificationLabel: 'HUMAN_ADMIN',
       },
     })
 

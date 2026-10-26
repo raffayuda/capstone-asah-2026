@@ -522,3 +522,85 @@ describe('penentuan maksud & balasan aturan', () => {
     assert.match(reply, /belum diisi/i)
   })
 })
+
+describe('human handover & continuous order extraction', () => {
+  test('bot tidak membalas saat admin manusia mengambil alih percakapan (human handover)', async () => {
+    const sender = phone('99')
+
+    // 1) Admin manusia mengirim pesan ke pelanggan
+    await prisma.whatsappMessage.create({
+      data: {
+        direction: 'OUT',
+        sender,
+        body: 'Halo kak, saya admin depot. Ada yang bisa dibantu?',
+        contactName: 'Admin Depot',
+        classificationLabel: 'HUMAN_ADMIN',
+      },
+    })
+
+    const initialSentCount = sentBodies.length
+
+    // 2) Pelanggan membalas pesan admin
+    await request(app)
+      .post(`${webhookUrl}?token=rahasia-uji-123`)
+      .send({
+        device: '628000000000',
+        sender,
+        name: 'Pelanggan Handover',
+        message: 'Iya mas saya mau tanya jam buka depot hari ini jam berapa',
+        timestamp: 1730000999,
+      })
+      .expect(200)
+
+    // Tunggu sejenak
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    // 3) Bot harus TIDAK mengirim pesan keluar apapun ke Fonnte karena sedang diambil alih admin
+    assert.equal(sentBodies.length, initialSentCount, 'bot tidak boleh membalas saat admin mengambil alih percakapan')
+
+    // Namun pesan masuk pelanggan tetap tercatat di database
+    const recorded = await prisma.whatsappMessage.findFirst({
+      where: { sender, direction: 'IN' },
+      orderBy: { createdAt: 'desc' },
+    })
+    assert.ok(recorded, 'pesan masuk tetap harus dicatat')
+    assert.match(recorded.body, /jam buka depot/i)
+  })
+
+  test('pesanan tetap otomatis tercatat ke dashboard meskipun dalam percakapan dengan admin', async () => {
+    const sender = phone('98')
+
+    // Admin sedang aktif
+    await prisma.whatsappMessage.create({
+      data: {
+        direction: 'OUT',
+        sender,
+        body: 'Halo kak, pesanan sebelumnya sudah diantar ya.',
+        contactName: 'Admin Depot',
+        classificationLabel: 'HUMAN_ADMIN',
+      },
+    })
+
+    // Pelanggan memesan dalam percakapan: "mau pesan 2 Galon Uji <runId>, antar ke Jl Mawar 10"
+    await request(app)
+      .post(`${webhookUrl}?token=rahasia-uji-123`)
+      .send({
+        device: '628000000000',
+        sender,
+        name: 'Pelanggan Langsung',
+        message: `mau pesan 2 Galon Uji ${runId}, antar ke Jl Mawar 10`,
+        timestamp: 1730001000,
+      })
+      .expect(200)
+
+    const order = await waitFor(() =>
+      prisma.order.findFirst({ where: { customerPhone: sender }, include: { items: true } }),
+    )
+
+    assert.ok(order, 'pesanan dari percakapan harus tetap otomatis tercatat ke dashboard')
+    assert.equal(order.status, 'BARU')
+    assert.equal(order.items[0].quantity, 2)
+    assert.match(order.address, /Jl Mawar 10/i)
+  })
+})
+
