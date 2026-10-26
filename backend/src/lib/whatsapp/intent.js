@@ -61,6 +61,7 @@ const RULES = [
       /\b\d+\s*(?:galon|liter|l)\b/,
       /\b(?:mau|pesan|pesen|order|beli|minta)\s+isi\s?ulang\b/,
       /\bisi\s?ulang\s+\d+/,
+      /(?:^|\s)1\s*[\.\):\-].*?2\s*[\.\):\-]/s,
     ],
   },
 ]

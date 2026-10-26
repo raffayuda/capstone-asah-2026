@@ -87,12 +87,19 @@ function detectPaymentMethod(text) {
 }
 
 function extractAddress(message) {
-  const match = String(message ?? '').match(
-    /(?:alamat|antar ke|kirim ke|dikirim ke|diantar ke|antar ke rumah)\s*[:\-]?\s*(.+)/i,
+  const raw = String(message ?? '')
+  const listMatch = raw.match(/(?:^|\n)\s*3\s*[\.\):\-]\s*(?:(?:ke\s+)?rumah\s*[,;]?\s*)?(?:alamat(?:nya)?\s*[:\-]?\s*)?([^\n\r]+)/i)
+  if (listMatch) {
+    let clean = listMatch[1].replace(/^(?:nya|di|ke)\s+/i, '').replace(/\s+/g, ' ').trim()
+    if (clean.length >= 5) return clean.slice(0, 300)
+  }
+
+  const match = raw.match(
+    /(?:alamat(?:nya)?|antar ke|kirim ke|dikirim ke|diantar ke|antar ke rumah)\s*[:\-]?\s*(.+)/i,
   )
   if (!match) return null
 
-  const value = match[1].replace(/\s+/g, ' ').trim()
+  let value = match[1].replace(/^(?:nya|di|ke)\s+/i, '').replace(/\s+/g, ' ').trim()
   if (value.length < 5) return null
   return value.slice(0, 300)
 }
@@ -100,6 +107,7 @@ function extractAddress(message) {
 function extractCustomerName(message) {
   const text = String(message ?? '').trim()
   const patterns = [
+    /(?:^|\n)\s*1\s*[\.\):\-]\s*([a-zA-Z\s'.]{2,40})/i,
     /\b(?:atas\s+nama|a\/n|nama\s+pemesan|nama\s+saya|nama)\s*[:\-]?\s*([a-zA-Z\s'.]{2,40})/i,
     /^(?:saya\s+)?([a-zA-Z\s'.]{2,30})\s*,\s*(?:alamat|jl|jalan|antar|ambil)/i,
   ]
@@ -162,9 +170,37 @@ export function parseOrderDraft({ message, products }) {
     }
   }
 
-  // 2) Bila belum ada, cocokkan berdasarkan ukuran jika ada kuantitas spesifik.
+  // 2) Bila belum ada, periksa pola list '2. [qty] [ukuran]' (mis. '2. 19' atau '2. 2 galon 19')
   if (matched.length === 0) {
-    const sizeMatch = text.match(/\b(\d{1,3})\s*(?:liter|l)?\b/)
+    const listLineMatch = String(message ?? '').match(/(?:^|\n)\s*2\s*[\.\):\-]\s*([^\n\r]+)/i)
+    if (listLineMatch) {
+      const line = listLineMatch[1].trim()
+      const digits = line.match(/\d{1,3}/g)
+      if (digits && digits.length >= 1) {
+        let targetSize = digits.find((d) => d === '19' || d === '6') || digits[digits.length - 1]
+        let qty = 1
+        if (digits.length >= 2) {
+          const qtyCandidate = digits.find((d) => d !== targetSize)
+          if (qtyCandidate) qty = Number(qtyCandidate)
+        } else {
+          if (digits[0] !== '19' && digits[0] !== '6') {
+            qty = Number(digits[0])
+            targetSize = '19'
+          }
+        }
+        const candidates = products.filter((p) =>
+          new RegExp(`\\b${targetSize}\\s*(?:liter|l)?\\b`, 'i').test(normalize(p.name)),
+        )
+        if (candidates.length === 1) {
+          matched.push({ product: candidates[0], quantity: clampQuantity(qty) || 1 })
+        }
+      }
+    }
+  }
+
+  // 3) Bila belum ada, cocokkan berdasarkan ukuran jika ada kata 'liter' atau 'l'
+  if (matched.length === 0) {
+    const sizeMatch = text.match(/\b(\d{1,3})\s*(?:liter|l)\b/)
     if (sizeMatch) {
       const targetSize = sizeMatch[1]
       const candidates = products.filter((product) => {

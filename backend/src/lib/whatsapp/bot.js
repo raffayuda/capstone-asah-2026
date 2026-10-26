@@ -602,13 +602,15 @@ export async function handleInboundMessage(payload) {
           draft,
         })
         order = result.order
-        await prisma.whatsappMessage.update({
-          where: { id: inbound.id },
-          data: {
-            orderId: order.id,
-            classificationLabel: 'pemesanan',
-          },
-        })
+        if (order?.id) {
+          await prisma.whatsappMessage.update({
+            where: { id: inbound.id },
+            data: {
+              orderId: order.id,
+              classificationLabel: 'pemesanan',
+            },
+          })
+        }
       } catch (error) {
         console.error('[wa] gagal memproses draf pesanan:', error?.message)
       }

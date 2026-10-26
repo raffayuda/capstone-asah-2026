@@ -202,13 +202,15 @@ export async function chatCompletion({ model, messages, temperature, maxTokens }
   try {
     return await executeCall(primaryModel)
   } catch (error) {
-    // Jika model utama kehabisan saldo (402) atau tidak ditemukan dan belum memakai fallback, coba otomatis dengan model free
-    if (
-      (error?.status === 402 || error?.code === 'AI_INSUFFICIENT_CREDIT' || error?.code === 'AI_MODEL_NOT_FOUND') &&
-      primaryModel !== fallbackModel
-    ) {
-      console.warn(`[ai] model ${primaryModel} gagal (${error.message}), beralih ke model fallback: ${fallbackModel}`)
-      return await executeCall(fallbackModel)
+    // Jika model utama gagal (empty response, timeout, credit, not found, atau provider down),
+    // coba otomatis dengan model fallback aman agar bot WA tetap menjawab lancar.
+    if (primaryModel !== fallbackModel) {
+      console.warn(`[ai] model ${primaryModel} gagal (${error.message}), mencoba fallback ke ${fallbackModel}...`)
+      try {
+        return await executeCall(fallbackModel)
+      } catch (fallbackError) {
+        console.error(`[ai] model fallback ${fallbackModel} juga gagal:`, fallbackError.message)
+      }
     }
     throw error
   }
