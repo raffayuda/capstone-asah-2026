@@ -9,7 +9,9 @@ import {
   ReceiptText,
   Repeat2,
   ShieldCheck,
+  Sparkles,
   UploadCloud,
+  Wallet,
   XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -53,6 +55,10 @@ const EVENT_LABEL = {
   BUKTI_DIUPLOAD: 'Bukti pembayaran diunggah',
   BUKTI_DIVERIFIKASI: 'Bukti pembayaran diverifikasi',
   BUKTI_DITOLAK: 'Bukti pembayaran ditolak',
+  TAUTAN_PEMBAYARAN_DIBUAT: 'Tautan pembayaran QRIS dibuat',
+  PEMBAYARAN_DITERIMA: 'Pembayaran QRIS diterima',
+  PEMBAYARAN_GAGAL: 'Pembayaran gagal',
+  PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
 }
@@ -168,6 +174,27 @@ export function PesananDetail() {
       await resource.reload()
     } catch (caught) {
       toast.error(caught?.message || 'Gagal memverifikasi bukti.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function handleGenerateQris() {
+    setBusy('qris')
+    try {
+      const response = await api.post(`${endpoints.orders}/${id}/pay`)
+      const url = response?.data?.paymentUrl
+      if (url) {
+        try {
+          await navigator.clipboard.writeText(url)
+          toast.success('Tautan QRIS berhasil disalin ke clipboard.')
+        } catch {
+          toast.success('Tautan QRIS berhasil dibuat.')
+        }
+      }
+      await resource.reload()
+    } catch (caught) {
+      toast.error(caught?.message || 'Gagal membuat tautan QRIS.')
     } finally {
       setBusy('')
     }
@@ -397,10 +424,23 @@ export function PesananDetail() {
                         : 'border-brand-200 bg-accent-soft/60 text-accent-dark',
                     )}
                   >
-                    <p className="mb-1 font-mono text-[9.5px] text-muted">
-                      {message.direction === 'IN' ? 'Pelanggan' : 'Depot'} ·{' '}
-                      {formatDateTime(message.createdAt)}
-                    </p>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <p className="font-mono text-[9.5px] text-muted">
+                        {message.direction === 'IN' ? 'Pelanggan' : 'Depot'} ·{' '}
+                        {formatDateTime(message.createdAt)}
+                      </p>
+                      {message.classificationLabel ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-700 border border-brand-200">
+                          <Sparkles className="size-2.5 text-brand-600" aria-hidden="true" />
+                          AI: {message.classificationLabel.replace(/^rules:/, '')}
+                          {message.classificationConfidence !== null && message.classificationConfidence !== undefined ? (
+                            <span className="text-[9px] text-brand-500">
+                              ({(Number(message.classificationConfidence) * 100).toFixed(0)}%)
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="whitespace-pre-wrap">{message.body || '(tanpa teks)'}</p>
                     {message.mediaStorageKey ? (
                       <a
@@ -514,6 +554,75 @@ export function PesananDetail() {
                       : 'Belum ditentukan'}
                 </span>
               </div>
+
+              {order.payments?.length ? (
+                <div className="space-y-2 border-t border-line pt-3">
+                  <div className="flex items-center justify-between">
+                    <p className="label-mono text-[9px] text-muted">QRIS SumoPod</p>
+                    <span className="text-[10.5px] text-muted">
+                      {order.payments.length} percobaan
+                    </span>
+                  </div>
+
+                  {order.payments.map((payment) => (
+                    <div
+                      key={payment.id}
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <a
+                        href={payment.paymentLinkUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-[11px] text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
+                      >
+                        {String(payment.providerPaymentId).slice(0, 14)}
+                      </a>
+                      <span className="text-[11px] text-muted">
+                        {payment.status === 'PENDING'
+                          ? 'Menunggu'
+                          : payment.status === 'COMPLETED'
+                            ? 'Berhasil'
+                            : payment.status === 'FAILED'
+                              ? 'Gagal'
+                              : 'Kedaluwarsa'}
+                        {payment.fee != null ? ` · biaya ${formatRupiah(payment.fee)}` : ''}
+                      </span>
+                    </div>
+                  ))}
+
+                  {order.paymentMethod === 'NON_TUNAI' &&
+                  order.paymentStatus !== 'LUNAS' &&
+                  !locked ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2 w-full text-[11px]"
+                      onClick={handleGenerateQris}
+                      loading={busy === 'qris'}
+                    >
+                      <Wallet aria-hidden="true" />
+                      Salin / buat ulang tautan QRIS
+                    </Button>
+                  ) : null}
+                </div>
+              ) : order.paymentMethod === 'NON_TUNAI' &&
+                order.paymentStatus !== 'LUNAS' &&
+                !locked ? (
+                <div className="border-t border-line pt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-[11px]"
+                    onClick={handleGenerateQris}
+                    loading={busy === 'qris'}
+                  >
+                    <Wallet aria-hidden="true" />
+                    Buat tautan QRIS untuk pelanggan
+                  </Button>
+                </div>
+              ) : null}
 
               {order.proof ? (
                 <div className="space-y-2 border-t border-line pt-3">

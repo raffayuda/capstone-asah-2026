@@ -34,6 +34,7 @@ export const ORDER_STATUSES = [
 
 export const PAYMENT_STATUSES = [
   { value: 'BELUM_BAYAR', label: 'Belum dibayar' },
+  { value: 'MENUNGGU_PEMBAYARAN', label: 'Menunggu pembayaran' },
   { value: 'MENUNGGU_VERIFIKASI', label: 'Menunggu verifikasi' },
   { value: 'LUNAS', label: 'Lunas' },
 ]

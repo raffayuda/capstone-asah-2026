@@ -252,12 +252,40 @@ model Order {
   messages             WhatsappMessage[]
   events               OrderEvent[]
   proof                OrderPaymentProof?
+  payments             PaymentIntent[]
 
   @@index([status])
   @@index([customerPhone])
   @@index([customerId])
   @@index([createdAt])
   @@index([scheduledAt])
+}
+
+/// Percobaan pembayaran online (QRIS) untuk sebuah pesanan. Satu pesanan bisa
+/// punya beberapa percobaan bila tautan kedaluwarsa, tetapi hanya satu yang
+/// boleh berstatus PENDING pada satu waktu.
+model PaymentIntent {
+  id                String    @id @default(cuid())
+  orderId           String
+  provider          String    @default("SUMOPOD")
+  providerPaymentId String    @unique
+  externalOrderId   String
+  amount            Int
+  fee               Int?
+  netAmount         Int?
+  paymentLinkUrl    String
+  status            String    @default("PENDING")
+  expiresAt         DateTime?
+  paidAt            DateTime?
+  rawPayload        Json?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status])
+  @@index([createdAt])
 }
 
 /// Satu pelanggan unik per nomor telepon. Dibuat otomatis saat pesanan pertama

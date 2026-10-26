@@ -25,6 +25,7 @@ import {
   verifyOrderProof,
 } from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
+import { startOrderPayment } from '../lib/payments/order-payments.js'
 import { proofAbsolutePath } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
 
@@ -196,6 +197,15 @@ router.post(
     await notifyOrderStatus(data.id)
 
     res.status(201).json({ data })
+  }),
+)
+
+router.post(
+  '/orders/:id/pay',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = await startOrderPayment(req.params.id)
+    res.status(result.reused ? 200 : 201).json({ data: result })
   }),
 )
 

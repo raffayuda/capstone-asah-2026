@@ -51,6 +51,23 @@ export const orderDetailInclude = {
   convertedTransaction: {
     select: { id: true, transactionNumber: true, totalAmount: true, status: true },
   },
+  payments: {
+    orderBy: { createdAt: 'desc' },
+    take: 5,
+    select: {
+      id: true,
+      provider: true,
+      providerPaymentId: true,
+      paymentLinkUrl: true,
+      status: true,
+      expiresAt: true,
+      paidAt: true,
+      amount: true,
+      fee: true,
+      netAmount: true,
+      createdAt: true,
+    },
+  },
   messages: {
     orderBy: { createdAt: 'asc' },
     take: 100,
@@ -60,6 +77,8 @@ export const orderDetailInclude = {
       body: true,
       createdAt: true,
       mediaStorageKey: true,
+      classificationLabel: true,
+      classificationConfidence: true,
     },
   },
 }
@@ -84,6 +103,19 @@ const publicOrderInclude = {
   },
   convertedTransaction: {
     select: { transactionNumber: true, totalAmount: true, status: true },
+  },
+  payments: {
+    orderBy: { createdAt: 'desc' },
+    take: 3,
+    select: {
+      id: true,
+      provider: true,
+      status: true,
+      paymentLinkUrl: true,
+      expiresAt: true,
+      paidAt: true,
+      amount: true,
+    },
   },
 }
 

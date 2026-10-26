@@ -19,6 +19,8 @@ import {
   repeatOrder,
 } from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
+import { handleSumopodEvent, startOrderPayment } from '../lib/payments/order-payments.js'
+import { isSumopodConfigured, verifySumopodWebhook } from '../lib/payments/sumopod.js'
 import { rateLimit } from '../lib/rate-limit.js'
 import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
@@ -141,6 +143,8 @@ router.get(
         maxDaysAhead: env.ORDER_MAX_DAYS_AHEAD,
         fulfillmentTypes: ['PICKUP', 'DELIVERY'],
         paymentMethods: ['TUNAI', 'NON_TUNAI'],
+        qrisEnabled: isSumopodConfigured(),
+        paymentProvider: 'SUMOPOD',
       },
     })
   }),
@@ -302,6 +306,41 @@ router.post(
     })
 
     res.status(201).json({ data: subscription })
+  }),
+)
+
+// --- Pembayaran QRIS (SumoPod) -------------------------------------------
+// Pelanggan membuat tautan pembayaran dari halaman status. Status pesanan
+// berubah otomatis lewat webhook, bukan lewat polling dari browser.
+router.post(
+  '/orders/:orderNumber/pay',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  requireOrderAccess,
+  asyncHandler(async (req, res) => {
+    const result = await startOrderPayment(req.order.id)
+    res.status(result.reused ? 200 : 201).json({ data: result })
+  }),
+)
+
+router.post(
+  '/payments/sumopod/webhook',
+  asyncHandler(async (req, res) => {
+    if (!verifySumopodWebhook({ headers: req.headers, rawBody: req.rawBody })) {
+      throw ApiError.unauthorized('Webhook pembayaran tidak valid.')
+    }
+
+    const eventType = req.body?.event_type || req.body?.type
+    const data = req.body?.data || req.body
+
+    const result = await handleSumopodEvent({
+      eventType,
+      data,
+    })
+
+    res.status(200).json({ received: true, ...result })
   }),
 )
 

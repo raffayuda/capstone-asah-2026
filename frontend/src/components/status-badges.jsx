@@ -19,6 +19,7 @@ const ORDER_VARIANT = {
 
 const PAYMENT_VARIANT = {
   BELUM_BAYAR: 'outline',
+  MENUNGGU_PEMBAYARAN: 'info',
   MENUNGGU_VERIFIKASI: 'warning',
   LUNAS: 'success',
 }

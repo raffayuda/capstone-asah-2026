@@ -61,6 +61,19 @@ const schema = z.object({
     .default('true')
     .transform((value) => value === 'true'),
 
+  // --- Payment gateway (SumoPod, QRIS) ---
+  // Tanpa SUMOPOD_API_KEY, tombol bayar QRIS dinonaktifkan dan pesanan tetap
+  // bisa dibayar manual (tunai atau transfer + unggah bukti).
+  SUMOPOD_API_KEY: z.string().optional(),
+  SUMOPOD_BASE_URL: z.string().url().default('https://api-pay-sandbox.sumopod.com'),
+  SUMOPOD_PAYMENT_METHOD: z.enum(['QRIS', 'QRIS_INSTANT']).default('QRIS'),
+  SUMOPOD_EXPIRES_HOURS: z.coerce.number().int().min(1).max(24).default(24),
+  SUMOPOD_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  // Verifikasi webhook: token sederhana (X-Webhook-Token) atau signature Svix.
+  // Isi salah satu. Bila keduanya kosong, webhook ditolak.
+  SUMOPOD_WEBHOOK_TOKEN: z.string().optional(),
+  SUMOPOD_WEBHOOK_SECRET: z.string().optional(),
+
   // --- WhatsApp (Fonnte) ---
   // Seluruh fitur WhatsApp nonaktif sampai FONNTE_TOKEN diisi.
   FONNTE_TOKEN: z.string().optional(),

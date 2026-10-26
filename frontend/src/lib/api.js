@@ -123,6 +123,7 @@ export const endpoints = {
   reportsDaily: '/reports/daily',
   reportsWeekly: '/reports/weekly',
   reportsRange: '/reports/range',
+  reportsAiInsights: '/reports/ai-insights',
   depotProfile: '/depot-profile',
   faqs: '/faq',
   users: '/users',

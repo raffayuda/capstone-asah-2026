@@ -40,6 +40,10 @@ const EVENT_LABEL = {
   BUKTI_DIUPLOAD: 'Bukti pembayaran diunggah',
   BUKTI_DIVERIFIKASI: 'Pembayaran diverifikasi',
   BUKTI_DITOLAK: 'Bukti pembayaran ditolak',
+  TAUTAN_PEMBAYARAN_DIBUAT: 'Tautan pembayaran QRIS dibuat',
+  PEMBAYARAN_DITERIMA: 'Pembayaran QRIS diterima',
+  PEMBAYARAN_GAGAL: 'Pembayaran gagal',
+  PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
 }
@@ -96,6 +100,7 @@ export function PesananStatus() {
   const navigate = useNavigate()
   const tokenFromUrl = searchParams.get('token')
   const justCreated = searchParams.get('baru') === '1'
+  const paidReturn = searchParams.get('paid') === '1'
 
   const [token] = useState(() => tokenFromUrl || readStoredToken(orderNumber))
   const [uploading, setUploading] = useState(false)
@@ -125,8 +130,34 @@ export function PesananStatus() {
     api.get(endpoints.publicProfile, { signal }),
   )
 
+  const orderConfig = useApiResource(({ signal }) =>
+    api.get(endpoints.publicOrderConfig, { signal }),
+  )
+
   const order = orderResource.data?.data ?? null
   const depot = profile.data?.data ?? null
+  const qrisEnabled = orderConfig.data?.data?.qrisEnabled ?? false
+  const pendingPayment = order?.payments?.find((payment) => payment.status === 'PENDING') ?? null
+  const paymentSettled = order?.paymentStatus === 'LUNAS'
+
+  // Setelah kembali dari halaman pembayaran, webhook mungkin belum sampai.
+  // Lakukan beberapa kali penyegaran agar status berubah tanpa reload manual.
+  useEffect(() => {
+    if (!paidReturn || paymentSettled) return undefined
+
+    let attempts = 0
+    const timer = setInterval(() => {
+      attempts += 1
+      if (attempts > 12) {
+        clearInterval(timer)
+        return
+      }
+      orderResource.reload()
+    }, 4000)
+
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paidReturn, paymentSettled])
 
   const contactHref =
     depot?.whatsapp
@@ -155,6 +186,25 @@ export function PesananStatus() {
       '_blank',
       'noopener,noreferrer',
     )
+  }
+
+  async function handlePay() {
+    setBusyAction('pay')
+    try {
+      const response = await api.post(
+        `${endpoints.publicOrders}/${orderNumber}/pay`,
+        undefined,
+        { params: { token } },
+      )
+
+      const url = response?.data?.paymentUrl
+      if (!url) throw new Error('Tautan pembayaran tidak diterima dari server.')
+
+      window.location.assign(url)
+    } catch (caught) {
+      toast.error(caught?.message || 'Gagal membuat pembayaran QRIS.')
+      setBusyAction('')
+    }
   }
 
   async function handleProof(event) {
@@ -325,6 +375,20 @@ export function PesananStatus() {
                   <Link to="/pesanan">Semua pesanan</Link>
                 </Button>
               </motion.div>
+
+              {paidReturn && !paymentSettled ? (
+                <motion.div
+                  variants={fadeUp}
+                  className="mt-4 flex items-start gap-2 border border-brand-200 bg-accent-soft px-3 py-2 text-[11.5px] leading-5 text-accent-dark"
+                >
+                  <RefreshCw
+                    className="mt-0.5 size-3.5 shrink-0 animate-spin"
+                    aria-hidden="true"
+                  />
+                  Pembayaran diterima. Menunggu konfirmasi gateway, status akan
+                  diperbarui otomatis.
+                </motion.div>
+              ) : null}
             </motion.div>
           ) : null}
         </div>
@@ -464,66 +528,95 @@ export function PesananStatus() {
                     </p>
                   ) : (
                     <>
-                      <p className="text-[11.5px] leading-5 text-muted">
-                        Transfer ke rekening depot, lalu unggah bukti di bawah.
-                        Pesanan diproses setelah bukti diverifikasi.
-                      </p>
-
-                      {order.proof ? (
-                        <div className="border border-line bg-white p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11.5px] font-medium text-ink">
-                              Bukti terunggah
-                            </span>
-                            <PaymentStatusBadge status={order.paymentStatus} />
-                          </div>
-                          {proofUrl ? (
-                            <a
-                              href={proofUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
-                            >
-                              Lihat bukti
-                              <ArrowUpRight className="size-3" aria-hidden="true" />
-                            </a>
-                          ) : null}
-                          {order.proof.verificationStatus === 'REJECTED' && order.proof.note ? (
-                            <p className="mt-2 text-[11px] leading-5 text-red-700">
-                              Catatan depot: {order.proof.note}
-                            </p>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {order.status !== 'SELESAI' && order.status !== 'DIBATALKAN' ? (
-                        <div>
-                          <Label htmlFor="proof-file" className="sr-only">
-                            Unggah bukti pembayaran
-                          </Label>
-                          <input
-                            ref={fileInputRef}
-                            id="proof-file"
-                            type="file"
-                            accept={ACCEPTED_TYPES.join(',')}
-                            onChange={handleProof}
-                            className="sr-only"
-                          />
+                      {qrisEnabled ? (
+                        <div className="space-y-2 border-b border-line pb-3">
                           <Button
                             type="button"
-                            variant="outline"
                             className="w-full"
-                            loading={uploading}
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={handlePay}
+                            loading={busyAction === 'pay'}
                           >
-                            <UploadCloud aria-hidden="true" />
-                            {order.proof ? 'Ganti bukti' : 'Unggah bukti'}
+                            <Wallet aria-hidden="true" />
+                            {pendingPayment
+                              ? 'Lanjutkan pembayaran QRIS'
+                              : 'Bayar dengan QRIS'}
                           </Button>
-                          <p className="mt-2 text-[10.5px] text-muted">
-                            JPEG, PNG, atau WebP. Maksimal 5 MB.
+                          <p className="text-[10.5px] leading-5 text-muted">
+                            {pendingPayment?.expiresAt
+                              ? `Tautan berlaku sampai ${formatDateTime(pendingPayment.expiresAt)}. `
+                              : ''}
+                            Status diperbarui otomatis setelah pembayaran berhasil.
                           </p>
                         </div>
                       ) : null}
+
+                      <div className="space-y-3">
+                        <div>
+                          <p className="label-mono text-[9px] text-muted">
+                            {qrisEnabled ? 'Atau transfer manual' : 'Transfer manual'}
+                          </p>
+                          <p className="mt-1.5 text-[11.5px] leading-5 text-muted">
+                            Transfer ke rekening depot, lalu unggah bukti. Pesanan
+                            diproses setelah bukti diverifikasi.
+                          </p>
+                        </div>
+
+                        {order.proof ? (
+                          <div className="border border-line bg-white p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11.5px] font-medium text-ink">
+                                Bukti terunggah
+                              </span>
+                              <PaymentStatusBadge status={order.paymentStatus} />
+                            </div>
+                            {proofUrl ? (
+                              <a
+                                href={proofUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-accent"
+                              >
+                                Lihat bukti
+                                <ArrowUpRight className="size-3" aria-hidden="true" />
+                              </a>
+                            ) : null}
+                            {order.proof.verificationStatus === 'REJECTED' && order.proof.note ? (
+                              <p className="mt-2 text-[11px] leading-5 text-red-700">
+                                Catatan depot: {order.proof.note}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {order.status !== 'SELESAI' && order.status !== 'DIBATALKAN' ? (
+                          <div>
+                            <Label htmlFor="proof-file" className="sr-only">
+                              Unggah bukti pembayaran
+                            </Label>
+                            <input
+                              ref={fileInputRef}
+                              id="proof-file"
+                              type="file"
+                              accept={ACCEPTED_TYPES.join(',')}
+                              onChange={handleProof}
+                              className="sr-only"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="w-full"
+                              loading={uploading}
+                              onClick={() => fileInputRef.current?.click()}
+                            >
+                              <UploadCloud aria-hidden="true" />
+                              {order.proof ? 'Ganti bukti' : 'Unggah bukti'}
+                            </Button>
+                            <p className="mt-2 text-[10.5px] text-muted">
+                              JPEG, PNG, atau WebP. Maksimal 5 MB.
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
                     </>
                   )}
                 </div>

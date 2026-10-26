@@ -472,7 +472,7 @@ export function PesanPublik() {
                 <ChoiceCard
                   icon={Check}
                   title="Non-tunai"
-                  detail="Transfer, lalu unggah bukti di halaman pesanan."
+                  detail="Bayar QRIS setelah pesanan dibuat, atau transfer manual."
                   active={form.paymentMethod === 'NON_TUNAI'}
                   onSelect={() => setField('paymentMethod', 'NON_TUNAI')}
                 />

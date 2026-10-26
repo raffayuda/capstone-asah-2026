@@ -143,6 +143,12 @@ router.get(
   }),
 )
 
+import {
+  getAiIntentIntelligence,
+  getCustomerRepurchaseRadar,
+  getDemandForecasting,
+} from '../lib/analytics-service.js'
+
 router.get(
   '/reports/range',
   requireAuth,
@@ -160,6 +166,26 @@ router.get(
     }
 
     res.json({ data: { ...summary, daily } })
+  }),
+)
+
+router.get(
+  '/reports/ai-insights',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const [intentIntelligence, demandForecasting, repurchaseRadar] = await Promise.all([
+      getAiIntentIntelligence(),
+      getDemandForecasting(),
+      getCustomerRepurchaseRadar(),
+    ])
+
+    res.json({
+      data: {
+        intentIntelligence,
+        demandForecasting,
+        repurchaseRadar,
+      },
+    })
   }),
 )
 

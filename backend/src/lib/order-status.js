@@ -27,6 +27,7 @@ export const ORDER_STATUS_LABEL = {
 
 export const PAYMENT_STATUS = {
   BELUM_BAYAR: 'BELUM_BAYAR',
+  MENUNGGU_PEMBAYARAN: 'MENUNGGU_PEMBAYARAN',
   MENUNGGU_VERIFIKASI: 'MENUNGGU_VERIFIKASI',
   LUNAS: 'LUNAS',
 }
@@ -35,6 +36,7 @@ export const PAYMENT_STATUS_VALUES = Object.values(PAYMENT_STATUS)
 
 export const PAYMENT_STATUS_LABEL = {
   BELUM_BAYAR: 'Belum dibayar',
+  MENUNGGU_PEMBAYARAN: 'Menunggu pembayaran',
   MENUNGGU_VERIFIKASI: 'Menunggu verifikasi',
   LUNAS: 'Lunas',
 }
@@ -82,6 +84,10 @@ export const ORDER_EVENT_LABEL = {
   BUKTI_DIUPLOAD: 'Bukti pembayaran diunggah',
   BUKTI_DIVERIFIKASI: 'Bukti pembayaran diverifikasi',
   BUKTI_DITOLAK: 'Bukti pembayaran ditolak',
+  TAUTAN_PEMBAYARAN_DIBUAT: 'Tautan pembayaran QRIS dibuat',
+  PEMBAYARAN_DITERIMA: 'Pembayaran QRIS diterima',
+  PEMBAYARAN_GAGAL: 'Pembayaran gagal',
+  PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
   ...ORDER_STATUS_LABEL,
