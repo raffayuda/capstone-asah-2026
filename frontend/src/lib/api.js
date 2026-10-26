@@ -92,6 +92,39 @@ export const api = {
       body: formData,
       isFormData: true,
     }),
+  download: async (path, { params, filename } = {}) => {
+    let response
+    try {
+      response = await fetch(`${BASE_URL}${path}${buildQuery(params)}`, {
+        credentials: 'include',
+      })
+    } catch {
+      throw new ApiError({
+        code: 'NETWORK_ERROR',
+        message: 'Tidak dapat terhubung ke server. Periksa koneksi Anda.',
+        status: 0,
+      })
+    }
+
+    if (!response.ok) {
+      const data = await parseBody(response)
+      throw new ApiError({
+        code: data?.error?.code || 'DOWNLOAD_FAILED',
+        message: data?.error?.message || 'Gagal mengunduh berkas.',
+        status: response.status,
+      })
+    }
+
+    const blob = await response.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename || 'unduhan'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(objectUrl)
+  },
 }
 
 export function pickItems(response) {
@@ -123,6 +156,7 @@ export const endpoints = {
   reportsDaily: '/reports/daily',
   reportsWeekly: '/reports/weekly',
   reportsRange: '/reports/range',
+  reportsExport: '/reports/export',
   reportsAiInsights: '/reports/ai-insights',
   depotProfile: '/depot-profile',
   faqs: '/faq',

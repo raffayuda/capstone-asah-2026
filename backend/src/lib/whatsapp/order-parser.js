@@ -77,7 +77,7 @@ function findQuantity(text, anchor) {
 }
 
 function detectPaymentMethod(text) {
-  if (/\b(transfer|non\s?tunai|tf|qris|e\s?wallet|ovo|dana|gopay|spay|shopeepay|bank|m\s?banking)\b/i.test(text)) {
+  if (/\b(transfer|non\s?tunai|tf|qris|e\s?wallet|ovo|dana|gopay|spay|shopeepay|bank|m\s?banking)\b/i.test(text) || /qris/i.test(text)) {
     return 'NON_TUNAI'
   }
   if (/\b(tunai|cash|cod|bayar di tempat|bayar ditempat|bayar langsung|pas sampai|saat sampai)\b/i.test(text)) {
@@ -130,6 +130,22 @@ function detectFulfillmentType(text) {
   return null
 }
 
+/** Cek apakah data pesanan sudah cukup lengkap sebelum dibuat ke dashboard. */
+export function isOrderReadyToCreate(draft, contactName = null) {
+  if (!draft || !draft.items || draft.items.length === 0) return false
+
+  const name = draft.customerName || contactName
+  if (!name || name.trim().length < 2) return false
+
+  const isDelivery = draft.fulfillmentType === 'DELIVERY' || Boolean(draft.address)
+  const isPickup = draft.fulfillmentType === 'PICKUP'
+
+  if (!isDelivery && !isPickup) return false
+  if (isDelivery && (!draft.address || draft.address.trim().length < 5)) return false
+
+  return true
+}
+
 /**
  * @param {{ message: string, products: Array<{id:string,name:string,price:number}> }} input
  * @returns {{ customerName: string|null, items: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
@@ -146,7 +162,7 @@ export function parseOrderDraft({ message, products }) {
     }
   }
 
-  // 2) Bila belum ada, cocokkan berdasarkan ukuran (mis. "6 liter", "19 liter", "6L", "19L").
+  // 2) Bila belum ada, cocokkan berdasarkan ukuran jika ada kuantitas spesifik.
   if (matched.length === 0) {
     const sizeMatch = text.match(/\b(\d{1,3})\s*(?:liter|l)?\b/)
     if (sizeMatch) {
@@ -161,16 +177,19 @@ export function parseOrderDraft({ message, products }) {
     }
   }
 
-  // 3) Bila menyebut galon / isi ulang bersama kata pesan/beli/ambil/isi (tanpa menyebut liter), default ke produk 19L
+  // 3) Bila menyebut galon / isi ulang dengan kuantitas yang jelas (angka atau kata bilangan), default ke 19L
   if (matched.length === 0 && products.length > 0) {
     const isQuestionOrInquiry = /\b(berapa|harga|brp|apakah|ada\s+yang|jam|tutup|buka|alamat|lokasi)\b/i.test(text)
     if (!isQuestionOrInquiry) {
-      const gallonPattern = /\b(\d{1,3})\s*(?:galon|isi\s?ulang)\b/
-      const verbGallonPattern = new RegExp(`${QUANTITY_VERBS}\\s+(?:(?:yang|isi|buah|botol)\\s+)?(?:(\\d{1,3})\\s+)?(?:galon|isi\\s?ulang)\\b`)
-      const match = text.match(gallonPattern) || text.match(verbGallonPattern)
+      const numberWordsList = Object.keys(NUMBER_WORDS).join('|')
+      const explicitQtyPattern = new RegExp(`(?:(\\d{1,3})|(${numberWordsList}))\\s*(?:buah|botol|galon|isi\\s?ulang)\\b`)
+      const verbExplicitQtyPattern = new RegExp(`${QUANTITY_VERBS}\\s+(?:(?:yang|isi|buah|botol)\\s+)?(?:(\\d{1,3})|(${numberWordsList}))\\s+(?:galon|isi\\s?ulang)?\\b`)
+
+      const match = text.match(explicitQtyPattern) || text.match(verbExplicitQtyPattern)
       if (match) {
+        const rawDigits = match[1] ? Number(match[1]) : (match[2] ? NUMBER_WORDS[match[2]] : null)
+        const qty = rawDigits ? clampQuantity(rawDigits) || 1 : 1
         const defaultProduct = products.find((p) => /19\s*(?:liter|l)/i.test(p.name)) || products[0]
-        const qty = match && match[1] ? clampQuantity(Number(match[1])) || 1 : findQuantity(text, null)
         matched.push({ product: defaultProduct, quantity: qty })
       }
     }

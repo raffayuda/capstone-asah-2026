@@ -119,15 +119,15 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
           'Mohon infokan atas nama siapa, mau diantar atau diambil di depot, jumlah galon, serta metode pembayaran (Tunai/COD atau Non-Tunai/Transfer) kak.',
         )
       } else {
-        lines.push('Baik, kami bantu proses pemesanan galon.')
+        lines.push('Halo! Siap, kami bantu proses pemesanan galon.')
         lines.push(
-          'Mohon sebutkan:',
-          '1. Atas nama siapa',
-          '2. Jumlah & jenis galon (19L / 6L)',
-          '3. Mau diantar (sertakan alamat) atau diambil di depot',
-          '4. Pembayaran: Tunai / COD atau Non-Tunai (Transfer/QRIS)',
+          'Bisa tolong infokan:',
+          '1. Atas nama siapa pemesanannya?',
+          '2. Berapa galon & ukuran berapa (19L atau 6L)?',
+          '3. Mau diantar (sertakan alamat lengkap) atau diambil langsung di depot?',
+          '4. Pembayaran mau Tunai / COD atau Non-Tunai (QRIS / Transfer)?',
           '',
-          'Catatan: Jika transfer, Anda bisa langsung mengirimkan foto bukti transfer ke chat WhatsApp ini.',
+          'Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N RAFFA NAGOK) akan otomatis kami kirimkan ke chat ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏',
         )
       }
       break

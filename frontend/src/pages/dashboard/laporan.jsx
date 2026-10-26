@@ -1,15 +1,11 @@
 import {
-  ArrowUpRight,
   Bot,
   BrainCircuit,
   CalendarDays,
   CheckCircle2,
   Droplets,
-  ExternalLink,
   FileDown,
   MessageCircle,
-  MessageSquare,
-  Phone,
   RefreshCw,
   Sparkles,
   TrendingUp,
@@ -17,10 +13,11 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/page-header'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -88,9 +85,11 @@ function AiInsightsView() {
   )
 
   const payload = insightsResource.data?.data ?? null
-  const aiIntent = payload?.aiIntentIntelligence ?? null
+  // Nama field harus sama dengan respons backend: intentIntelligence,
+  // demandForecasting, repurchaseRadar.
+  const aiIntent = payload?.intentIntelligence ?? null
   const demand = payload?.demandForecasting ?? null
-  const radar = payload?.customerRepurchaseRadar ?? []
+  const radar = payload?.repurchaseRadar ?? []
 
   return (
     <AsyncBoundary
@@ -138,7 +137,7 @@ function AiInsightsView() {
                   1. Peramalan Permintaan Stok (Demand Forecasting)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Model time-series moving average 7 hari + bobot tren konsumsi 30 hari & faktor akhir pekan.
+                  Model prediksi: rata-rata bergerak 7 hari aktif terakhir + faktor hari (akhir pekan ×1,2; hari kerja ×1,02) dari transaksi selesai 30 hari terakhir.
                 </p>
               </div>
             </div>
@@ -305,19 +304,31 @@ function AiInsightsView() {
                 label="Model Klasifikasi"
                 value="TF-IDF + LogReg"
                 tone="text-brand-700"
-                note="FastAPI Microservice (REST API)"
+                note={
+                  aiIntent.modelInfo.classifierConfigured
+                    ? 'Layanan FastAPI aktif'
+                    : 'Layanan FastAPI tidak aktif (label dari aturan kata kunci)'
+                }
               />
               <SummaryBox
                 label="Total Pesan Masuk"
                 value={`${formatNumber(aiIntent.modelInfo.totalEvaluated)} Pesan`}
                 tone="text-slate-800"
-                note="Dievaluasi secara otomatis"
+                note="Dihitung dari riwayat pesan WhatsApp"
               />
               <SummaryBox
                 label="Rata-rata Tingkat Keyakinan"
-                value={`${(aiIntent.modelInfo.averageConfidence * 100).toFixed(1)}%`}
+                value={
+                  aiIntent.modelInfo.hasModelData
+                    ? `${(aiIntent.modelInfo.averageConfidence * 100).toFixed(1)}%`
+                    : '—'
+                }
                 tone="text-emerald-600"
-                note="Confidence score model"
+                note={
+                  aiIntent.modelInfo.hasModelData
+                    ? `Dari ${formatNumber(aiIntent.modelInfo.modelProcessedCount)} pesan yang dinilai model`
+                    : 'Belum ada pesan yang dinilai model'
+                }
               />
               <SummaryBox
                 label="Pesanan Auto-Draft"
@@ -431,6 +442,7 @@ export function Laporan() {
   const [preset, setPreset] = useState('7days')
   const [range, setRange] = useState(presetRanges['7days']())
   const [applied, setApplied] = useState(presetRanges['7days']())
+  const [exporting, setExporting] = useState(false)
 
   const report = useApiResource(
     ({ signal }) =>
@@ -468,6 +480,21 @@ export function Laporan() {
     event.preventDefault()
     if (!range.from || !range.to) return
     setApplied(range)
+  }
+
+  async function handleExport() {
+    setExporting(true)
+    try {
+      await api.download(endpoints.reportsExport, {
+        params: { from: applied.from, to: applied.to },
+        filename: `laporan-depot-${applied.from}_${applied.to}.xlsx`,
+      })
+      toast.success('Laporan Excel berhasil diunduh.')
+    } catch (error) {
+      toast.error(error?.message || 'Gagal mengunduh laporan.')
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
@@ -541,11 +568,11 @@ export function Laporan() {
               <Button
                 type="button"
                 variant="outline"
-                disabled
-                title="Ekspor CSV akan diaktifkan pada tahap berikutnya"
+                onClick={handleExport}
+                loading={exporting}
               >
                 <FileDown aria-hidden="true" />
-                Ekspor CSV
+                Ekspor Excel
               </Button>
             </CardContent>
           </Card>

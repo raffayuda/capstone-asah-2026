@@ -12,8 +12,29 @@ import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
 import { resolveIntent } from './intent.js'
-import { parseOrderDraft } from './order-parser.js'
+import { isOrderReadyToCreate, parseOrderDraft } from './order-parser.js'
 import { buildRuleBasedReply } from './reply.js'
+
+function loadQrisBuffer() {
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'storage/qris.png'),
+    path.resolve(process.cwd(), 'backend/storage/qris.png'),
+    path.resolve(process.cwd(), '../frontend/public/qris.png'),
+    path.resolve(process.cwd(), 'frontend/public/qris.png'),
+    path.resolve('storage/qris.png'),
+    path.resolve('backend/storage/qris.png'),
+  ]
+  for (const p of candidatePaths) {
+    if (fs.existsSync(p)) {
+      try {
+        return fs.readFileSync(p)
+      } catch (e) {
+        console.error('[wa] gagal membaca file QRIS:', p, e?.message)
+      }
+    }
+  }
+  return null
+}
 
 /**
  * Bot WhatsApp berbasis webhook Fonnte.
@@ -394,6 +415,10 @@ async function processOrUpdateDraftOrder({ message, sender, contactName, product
     return { order: existing, created: false }
   }
 
+  if (!isOrderReadyToCreate(draft, contactName)) {
+    return { order: null, created: false }
+  }
+
   return createDraftOrder({ message, sender, contactName, products })
 }
 
@@ -643,8 +668,18 @@ export async function handleInboundMessage(payload) {
       const result = await respondToMessage({ text: body, history, classification })
       reply = result.reply
     } catch (error) {
-      console.error('[wa] gagal menyusun balasan AI:', error?.message)
-      reply = FALLBACK_REPLY
+      console.error('[wa] gagal menyusun balasan AI, beralih ke balasan aturan depot:', error?.message)
+      try {
+        const knowledge = await loadKnowledgeBase()
+        reply = buildRuleBasedReply({
+          intent,
+          profile: knowledge.profile,
+          products: knowledge.products,
+          order,
+        })
+      } catch (err2) {
+        reply = FALLBACK_REPLY
+      }
     }
   } else {
     // Mode aturan: jawaban diambil dari database depot, tanpa memanggil LLM.
@@ -662,20 +697,25 @@ export async function handleInboundMessage(payload) {
     }
   }
 
-  if (order && env.WA_REPLY_MODE === 'ai') {
+  // Hanya tempelkan nomor nota jika order benar-benar sudah ada dan tercatat lengkap di database
+  if (order && order.orderNumber && env.WA_REPLY_MODE === 'ai' && isOrderReadyToCreate(order, contactName)) {
     reply = `${reply}\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}. Petugas depot akan mengonfirmasi detail dan totalnya.`
   }
 
   rememberSentBody(sender, reply)
 
+  // Otomatis lampirkan foto QRIS jika:
+  // 1) Pelanggan menyebut qris / transfer / non-tunai / barcode
+  // 2) Pesanan aktif diset ke NON_TUNAI
+  const isQrisAskedByCustomer =
+    /\b(qris|barcode|transfer|tf|non\s?tunai|rekening|dana|gopay|ovo|spay)\b/i.test(body ?? '') ||
+    /qris/i.test(body ?? '')
+  const isOrderNonTunai = Boolean(order && order.paymentMethod === 'NON_TUNAI')
+  const shouldAttachQris = isQrisAskedByCustomer || isOrderNonTunai
+
   let qrisBuffer = null
-  const qrisPath = path.resolve('storage/qris.png')
-  if (order && order.paymentMethod === 'NON_TUNAI' && fs.existsSync(qrisPath)) {
-    try {
-      qrisBuffer = fs.readFileSync(qrisPath)
-    } catch (e) {
-      console.warn('[wa] gagal membaca berkas QRIS statis:', e?.message)
-    }
+  if (shouldAttachQris) {
+    qrisBuffer = loadQrisBuffer()
   }
 
   try {

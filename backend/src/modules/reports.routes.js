@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import ExcelJS from 'exceljs'
 import { z } from 'zod'
 
 import { requireAuth, requireRole } from '../lib/auth.js'
@@ -166,6 +167,173 @@ router.get(
     }
 
     res.json({ data: { ...summary, daily } })
+  }),
+)
+
+router.get(
+  '/reports/export',
+  requireAuth,
+  requireRole('OWNER'),
+  validate(rangeSchema, 'query'),
+  asyncHandler(async (req, res) => {
+    const { from, to } = resolveRange(req.query)
+    const user = req.auth.user
+
+    const summary = await summarize(user, from, to)
+
+    const transactions = await prisma.transaction.findMany({
+      where: scopeWhere(user, { from, to }),
+      include: {
+        cashier: { select: { name: true } },
+        proof: { select: { verificationStatus: true } },
+        items: { select: { productNameSnapshot: true, quantity: true } },
+      },
+      orderBy: { transactionAt: 'asc' },
+    })
+
+    // Rekap harian diturunkan dari satu query yang sama agar tidak menjalankan
+    // ratusan query agregat (penting untuk batas waktu serverless).
+    const dailyMap = new Map()
+    for (const key of enumerateDateKeys(from, to)) {
+      dailyMap.set(key, {
+        date: key,
+        completed: 0,
+        cancelled: 0,
+        cash: 0,
+        nonCash: 0,
+        unverified: 0,
+        total: 0,
+      })
+    }
+
+    for (const tx of transactions) {
+      const row = dailyMap.get(jakartaDateKey(tx.transactionAt))
+      if (!row) continue
+
+      if (tx.status === 'DIBATALKAN') {
+        row.cancelled += 1
+        continue
+      }
+
+      row.completed += 1
+      row.total += tx.totalAmount
+
+      if (tx.paymentMethod === 'TUNAI') {
+        row.cash += tx.totalAmount
+      } else {
+        row.nonCash += tx.totalAmount
+        if (tx.proof && tx.proof.verificationStatus !== 'VERIFIED') {
+          row.unverified += tx.totalAmount
+        }
+      }
+    }
+
+    const daily = [...dailyMap.values()]
+    const rupiahFormat = '"Rp"#,##0'
+    const dateTimeFormat = new Intl.DateTimeFormat('id-ID', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Jakarta',
+    })
+
+    const workbook = new ExcelJS.Workbook()
+    workbook.creator = 'Depot Air Minum Tirta Mandiri'
+    workbook.created = new Date()
+
+    function styleHeaderRow(row) {
+      row.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2942' } }
+      row.alignment = { vertical: 'middle' }
+    }
+
+    // --- Sheet 1: Ringkasan ---
+    const summarySheet = workbook.addWorksheet('Ringkasan')
+    summarySheet.columns = [
+      { header: 'Keterangan', key: 'label', width: 34 },
+      { header: 'Nilai', key: 'value', width: 24 },
+    ]
+    styleHeaderRow(summarySheet.getRow(1))
+
+    const summaryRows = [
+      ['Periode', `${from} s/d ${to} (Asia/Jakarta)`],
+      ['Transaksi selesai', summary.completedTransactions],
+      ['Transaksi dibatalkan', summary.cancelledTransactions],
+      ['Total pemasukan', summary.totalAmount],
+      ['Pemasukan tunai', summary.cashTotal],
+      ['Pemasukan non-tunai', summary.nonCashTotal],
+      ['Nilai non-tunai belum diverifikasi', summary.unverifiedTotal],
+    ]
+
+    for (const [label, value] of summaryRows) {
+      const row = summarySheet.addRow({ label, value })
+      if (typeof value === 'number') row.getCell('value').numFmt = rupiahFormat
+    }
+
+    summarySheet.addRow([])
+    summarySheet.addRow({
+      label: 'Catatan',
+      value: 'Transaksi dibatalkan tidak dihitung sebagai pemasukan.',
+    })
+
+    // --- Sheet 2: Rekap Harian ---
+    const dailySheet = workbook.addWorksheet('Rekap Harian')
+    dailySheet.columns = [
+      { header: 'Tanggal', key: 'date', width: 14 },
+      { header: 'Selesai', key: 'completed', width: 10 },
+      { header: 'Dibatalkan', key: 'cancelled', width: 12 },
+      { header: 'Tunai', key: 'cash', width: 16 },
+      { header: 'Non-Tunai', key: 'nonCash', width: 16 },
+      { header: 'Belum Diverifikasi', key: 'unverified', width: 20 },
+      { header: 'Total', key: 'total', width: 16 },
+    ]
+    styleHeaderRow(dailySheet.getRow(1))
+    dailySheet.views = [{ state: 'frozen', ySplit: 1 }]
+
+    for (const row of daily) {
+      const added = dailySheet.addRow(row)
+      for (const column of ['cash', 'nonCash', 'unverified', 'total']) {
+        added.getCell(column).numFmt = rupiahFormat
+      }
+    }
+
+    // --- Sheet 3: Transaksi ---
+    const txSheet = workbook.addWorksheet('Transaksi')
+    txSheet.columns = [
+      { header: 'Nomor Transaksi', key: 'number', width: 26 },
+      { header: 'Waktu (WIB)', key: 'time', width: 24 },
+      { header: 'Kasir', key: 'cashier', width: 22 },
+      { header: 'Metode', key: 'method', width: 12 },
+      { header: 'Status', key: 'status', width: 13 },
+      { header: 'Item', key: 'items', width: 46 },
+      { header: 'Total', key: 'total', width: 16 },
+    ]
+    styleHeaderRow(txSheet.getRow(1))
+    txSheet.views = [{ state: 'frozen', ySplit: 1 }]
+
+    for (const tx of transactions) {
+      const added = txSheet.addRow({
+        number: tx.transactionNumber,
+        time: dateTimeFormat.format(tx.transactionAt),
+        cashier: tx.cashier?.name ?? '-',
+        method: tx.paymentMethod === 'TUNAI' ? 'Tunai' : 'Non-Tunai',
+        status: tx.status === 'SELESAI' ? 'Selesai' : 'Dibatalkan',
+        items: tx.items
+          .map((item) => `${item.productNameSnapshot} x${item.quantity}`)
+          .join(', '),
+        total: tx.totalAmount,
+      })
+      added.getCell('total').numFmt = rupiahFormat
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer()
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    res.setHeader('Content-Disposition', `attachment; filename="laporan-depot-${from}_${to}.xlsx"`)
+    res.setHeader('Content-Length', buffer.byteLength)
+    res.end(Buffer.from(buffer))
   }),
 )
 

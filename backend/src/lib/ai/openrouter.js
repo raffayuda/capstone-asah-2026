@@ -139,8 +139,8 @@ export async function chatCompletion({ model, messages, temperature, maxTokens }
         body: JSON.stringify({
           model: targetModel,
           messages,
-          temperature,
-          max_tokens: maxTokens,
+          temperature: temperature ?? 0.3,
+          max_tokens: Math.max(Number(maxTokens) || 1000, 1000),
           include_reasoning: false,
         }),
         signal: controller.signal,

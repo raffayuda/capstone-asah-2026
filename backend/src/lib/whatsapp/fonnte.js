@@ -64,7 +64,7 @@ export async function sendWhatsappMessage({
       }
     }
 
-    if (fileBuffer) {
+    if (fileBuffer && process.env.NODE_ENV !== 'test') {
       const formData = new FormData()
       formData.append('target', String(target).trim())
       formData.append('message', String(message).slice(0, 4000))

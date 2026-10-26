@@ -39,6 +39,9 @@ const schema = z.object({
     })
     .optional(),
   instagram: z.string().max(80, 'Akun media sosial terlalu panjang').optional(),
+  // Jam operasional WAJIB ada di schema. Tanpa ini zodResolver membuang field
+  // tersebut, sehingga nilainya tidak pernah ikut terkirim ke backend.
+  openingHours: z.record(z.string(), z.string().max(120)).optional(),
   isPublishedOnWebsite: z.boolean(),
 })
 
@@ -67,6 +70,7 @@ export function InformasiDepot() {
       whatsapp: '',
       email: '',
       instagram: '',
+      openingHours: {},
       isPublishedOnWebsite: true,
     },
   })
@@ -84,16 +88,26 @@ export function InformasiDepot() {
       whatsapp: depot.whatsapp ?? '',
       email: depot.email ?? '',
       instagram: depot.instagram ?? '',
+      openingHours: depot.openingHours ?? {},
       isPublishedOnWebsite: Boolean(depot.isPublishedOnWebsite),
     })
   }, [depot, reset])
 
   async function onSubmit(values) {
+    const { openingHours, ...rest } = values
+
     const payload = Object.fromEntries(
-      Object.entries(values).map(([key, value]) => [
+      Object.entries(rest).map(([key, value]) => [
         key,
         typeof value === 'string' ? value.trim() || null : value,
       ]),
+    )
+
+    // Trim tiap hari dan buang yang kosong agar data publik tetap bersih.
+    payload.openingHours = Object.fromEntries(
+      Object.entries(openingHours ?? {})
+        .map(([day, value]) => [day, typeof value === 'string' ? value.trim() : ''])
+        .filter(([, value]) => value !== ''),
     )
 
     try {
@@ -103,11 +117,6 @@ export function InformasiDepot() {
     } catch (error) {
       toast.error(error.message)
     }
-  }
-
-  function setDay(day, value) {
-    const next = { ...(depot?.openingHours ?? {}), [day]: value }
-    setValue('openingHours', next, { shouldDirty: true })
   }
 
   return (
@@ -261,8 +270,7 @@ export function InformasiDepot() {
                       id={`hours-${day}`}
                       disabled={!isOwner}
                       placeholder="Contoh: 07.00 - 20.00"
-                      defaultValue={depot?.openingHours?.[day] ?? ''}
-                      onBlur={(event) => setDay(day, event.target.value.trim())}
+                      {...register(`openingHours.${day}`)}
                     />
                   </div>
                 ))}

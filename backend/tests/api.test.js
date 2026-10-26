@@ -371,5 +371,59 @@ describe('laporan', () => {
     assert.equal(response.body.data.daily[0].date, today)
     assert.equal(response.body.data.daily[0].totalAmount, expectedTotal)
   })
+
+  test('ekspor laporan menghasilkan berkas Excel (.xlsx) yang valid', async () => {
+    const agent = request.agent(app)
+    await login(agent, ownerAccount.email, ownerAccount.password)
+    const today = jakartaDateKey()
+
+    const parseBinary = (res, callback) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => callback(null, Buffer.concat(chunks)))
+    }
+
+    const response = await agent
+      .get(`/api/reports/export?from=${today}&to=${today}`)
+      .buffer(true)
+      .parse(parseBinary)
+      .expect(200)
+
+    assert.match(
+      response.headers['content-type'],
+      /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/,
+    )
+    assert.match(response.headers['content-disposition'], /\.xlsx/)
+
+    // Berkas .xlsx adalah arsip ZIP, diawali bytes "PK".
+    assert.ok(Buffer.isBuffer(response.body))
+    assert.equal(response.body.subarray(0, 2).toString(), 'PK')
+  })
+})
+
+describe('informasi depot', () => {
+  test('jam operasional tersimpan dan terbaca kembali', async () => {
+    const agent = request.agent(app)
+    await login(agent, ownerAccount.email, ownerAccount.password)
+
+    const hours = { Senin: '07.00 - 20.00', Selasa: '08.00 - 18.00' }
+
+    const patched = await agent
+      .patch('/api/depot-profile')
+      .send({ name: 'Depot Air Minum Tirta Mandiri', openingHours: hours })
+      .expect(200)
+
+    assert.deepEqual(patched.body.data.openingHours, hours)
+
+    // Regresi: dulu UI mengirim payload tanpa openingHours karena field itu
+    // tidak ada di schema validasi frontend, sehingga nilainya tidak tersimpan.
+    const fetched = await agent.get('/api/depot-profile').expect(200)
+    assert.deepEqual(fetched.body.data.openingHours, hours)
+
+    await agent
+      .patch('/api/depot-profile')
+      .send({ name: 'Depot Air Minum Tirta Mandiri', openingHours: null })
+      .expect(200)
+  })
 })
 

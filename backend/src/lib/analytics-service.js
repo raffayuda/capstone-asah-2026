@@ -1,4 +1,5 @@
 import { prisma } from './prisma.js'
+import { isClassifierConfigured } from './ai/classifier.js'
 
 const INTENT_METADATA = {
   pemesanan: {
@@ -91,7 +92,7 @@ export async function getAiIntentIntelligence() {
   }
 
   const averageConfidence =
-    modelCount > 0 ? Number((confidenceSum / modelCount).toFixed(4)) : 0.925
+    modelCount > 0 ? Number((confidenceSum / modelCount).toFixed(4)) : 0
 
   const distribution = Object.entries(intentCounts).map(([key, count]) => {
     const meta = INTENT_METADATA[key] || {
@@ -119,9 +120,12 @@ export async function getAiIntentIntelligence() {
       name: 'Depot Intent Classifier',
       architecture: 'TF-IDF (1-2 gram) + Logistic Regression',
       framework: 'FastAPI (Python) via Microservice REST API',
-      status: 'ACTIVE',
+      // Status mengikuti konfigurasi sebenarnya, bukan label statis.
+      status: isClassifierConfigured() ? 'AKTIF' : 'TIDAK AKTIF',
+      classifierConfigured: isClassifierConfigured(),
       totalEvaluated: totalInbound,
       modelProcessedCount: modelCount,
+      hasModelData: modelCount > 0,
       averageConfidence,
       autoDraftOrdersCount,
     },
@@ -175,38 +179,68 @@ export async function getDemandForecasting() {
     totalGallons30Days += gallonsInTx
   }
 
-  const activeDaysCount = Object.keys(dailyQuantities).length || 1
-  const baselineDailyAverage = Math.round(totalGallons30Days / activeDaysCount) || 45
+  const activeDaysCount = Object.keys(dailyQuantities).length
+  const dailyValues = Object.values(dailyQuantities)
+  const baselineDailyAverage =
+    activeDaysCount > 0 ? Math.round(totalGallons30Days / activeDaysCount) : 0
 
-  // Ambil 7 hari terakhir untuk moving average bobot
-  const recentDays = Object.values(dailyQuantities).slice(-7)
+  // 7 hari aktif terakhir untuk rata-rata bergerak.
+  const recentDays = dailyValues.slice(-7)
   const recentAvg =
     recentDays.length > 0
       ? Math.round(recentDays.reduce((a, b) => a + b, 0) / recentDays.length)
-      : baselineDailyAverage
+      : 0
 
-  // Faktor hari esok (contoh: akhir pekan Sabtu/Minggu lonjakan konsumsi rumah tangga ~15-20%)
+  // Faktor hari esok (heuristic operasional: akhir pekan biasanya lebih ramai).
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
   const tomorrowDay = tomorrow.getDay() // 0 = Minggu, 6 = Sabtu
   const isWeekend = tomorrowDay === 0 || tomorrowDay === 6
   const dayFactor = isWeekend ? 1.2 : 1.02
 
-  const estimatedTomorrow = Math.round(recentAvg * dayFactor)
-  const recommendedBuffer = Math.ceil(estimatedTomorrow * 1.15)
-  const estimatedWaterLiters = estimatedTomorrow * 19 // 1 galon = 19 Liter
+  const hasData = recentDays.length > 0
+  const estimatedTomorrow = hasData ? Math.round(recentAvg * dayFactor) : 0
+  const recommendedBuffer = hasData ? Math.ceil(estimatedTomorrow * 1.15) : 0
+  const estimatedWaterLiters = estimatedTomorrow * 19
+
+  // Variabilitas harian (koefisien variasi) menggambarkan seberapa stabil data
+  // 7 hari terakhir. Ini bukan metrik akurasi model, hanya indikator kestabilan.
+  let variabilityPercent = null
+  if (recentDays.length >= 2 && recentAvg > 0) {
+    const mean = recentDays.reduce((a, b) => a + b, 0) / recentDays.length
+    const variance =
+      recentDays.reduce((sum, value) => sum + (value - mean) ** 2, 0) / recentDays.length
+    variabilityPercent = Math.round((Math.sqrt(variance) / mean) * 100)
+  }
+
+  let confidenceLevel
+  if (!hasData) {
+    confidenceLevel = 'Belum ada data transaksi selesai'
+  } else if (recentDays.length < 3) {
+    confidenceLevel = `Rendah — hanya ${recentDays.length} hari data`
+  } else if (variabilityPercent !== null && variabilityPercent <= 25) {
+    confidenceLevel = 'Sedang — variasi harian rendah'
+  } else {
+    confidenceLevel = 'Rendah–sedang — variasi harian tinggi'
+  }
 
   return {
     forecastDate: tomorrow.toISOString().slice(0, 10),
     isWeekendForecast: isWeekend,
+    hasData,
+    method: 'Rata-rata bergerak 7 hari aktif terakhir + faktor hari (akhir pekan ×1,2; hari kerja ×1,02)',
+    dataPoints: recentDays.length,
+    variabilityPercent,
     baselineDailyAverage,
     recentWeeklyAverage: recentAvg,
     estimatedTomorrow,
     recommendedBufferStock: recommendedBuffer,
     estimatedWaterLiters,
-    confidenceLevel: 'Tinggi (R2 > 0.85)',
-    recommendationText: isWeekend
-      ? `Permintaan akhir pekan diprediksi melonjak ~20%. Siapkan minimal ${recommendedBuffer} galon terisi dan pastikan pasokan air baku minimal ${estimatedWaterLiters} Liter tersedia.`
-      : `Permintaan hari kerja stabil. Target persiapan harian disarankan ${recommendedBuffer} galon untuk mengantisipasi pesanan antar jam sibuk.`,
+    confidenceLevel,
+    recommendationText: !hasData
+      ? 'Belum ada transaksi selesai dalam 30 hari terakhir, sehingga prediksi permintaan belum dapat dihitung.'
+      : isWeekend
+        ? `Permintaan akhir pekan diprediksi lebih tinggi (~20%). Siapkan minimal ${recommendedBuffer} galon terisi dan pastikan pasokan air baku minimal ${estimatedWaterLiters} Liter tersedia.`
+        : `Permintaan hari kerja relatif stabil. Target persiapan harian disarankan ${recommendedBuffer} galon untuk mengantisipasi pesanan pada jam sibuk.`,
   }
 }
 
