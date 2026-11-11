@@ -1,1 +1,9 @@
 services/*
+
+# Project Streamlit dashboard Data Science (deploy terpisah, jangan masuk repo aplikasi)
+/streamlit-dashboard/
+
+# Dokumen internal (jangan ikut repo)
+/PRD_APP.md
+/PRD_CAPSTONE.md
+/PROMPT-MODEL.md
