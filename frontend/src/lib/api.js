@@ -1,4 +1,14 @@
+import axios from 'axios'
+
 const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
+
+export const apiClient = axios.create({
+  baseURL: BASE_URL,
+  withCredentials: true,
+  headers: {
+    Accept: 'application/json',
+  },
+})
 
 export class ApiError extends Error {
   constructor({ code, message, details, status }) {
@@ -10,74 +20,89 @@ export class ApiError extends Error {
   }
 }
 
-function buildQuery(params) {
-  if (!params) return ''
-  const search = new URLSearchParams()
+export function isRequestCanceled(error) {
+  return (
+    axios.isCancel(error) ||
+    error?.name === 'AbortError' ||
+    error?.name === 'CanceledError' ||
+    error?.code === 'ERR_CANCELED'
+  )
+}
+
+function cleanParams(params) {
+  if (!params) return undefined
+  const cleaned = {}
   Object.entries(params).forEach(([key, value]) => {
     if (value === undefined || value === null || value === '') return
-    search.set(key, String(value))
+    cleaned[key] = value
   })
-  const query = search.toString()
-  return query ? `?${query}` : ''
+  return cleaned
 }
 
-async function parseBody(response) {
-  const contentType = response.headers.get('content-type') || ''
-  if (!contentType.includes('application/json')) {
-    return null
+async function parseErrorPayload(data) {
+  if (!data) return null
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try {
+      const text = await data.text()
+      return text ? JSON.parse(text) : null
+    } catch {
+      return null
+    }
   }
-  try {
-    return await response.json()
-  } catch {
-    return null
-  }
+  return typeof data === 'object' ? data : null
 }
 
-async function request(path, { method = 'GET', body, params, signal, isFormData } = {}) {
-  const headers = { Accept: 'application/json' }
-  let payload
-
-  if (isFormData) {
-    payload = body
-  } else if (body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    payload = JSON.stringify(body)
-  }
-
-  let response
-  try {
-    response = await fetch(`${BASE_URL}${path}${buildQuery(params)}`, {
-      method,
-      headers,
-      body: payload,
-      credentials: 'include',
-      signal,
-    })
-  } catch (error) {
-    if (error.name === 'AbortError') throw error
-    throw new ApiError({
+async function normalizeError(
+  error,
+  {
+    defaultCode = 'UNKNOWN_ERROR',
+    defaultMessage = 'Terjadi kesalahan pada server. Silakan coba lagi.',
+  } = {},
+) {
+  if (!error?.response) {
+    return new ApiError({
       code: 'NETWORK_ERROR',
       message: 'Tidak dapat terhubung ke server. Periksa koneksi Anda.',
       status: 0,
     })
   }
 
-  if (response.status === 204) return null
+  const data = await parseErrorPayload(error.response.data)
+  return new ApiError({
+    code: data?.error?.code || defaultCode,
+    message: data?.error?.message || defaultMessage,
+    details: data?.error?.details,
+    status: error.response.status,
+  })
+}
 
-  const data = await parseBody(response)
-
-  if (!response.ok) {
-    throw new ApiError({
-      code: data?.error?.code || 'UNKNOWN_ERROR',
-      message:
-        data?.error?.message ||
-        'Terjadi kesalahan pada server. Silakan coba lagi.',
-      details: data?.error?.details,
-      status: response.status,
-    })
+async function request(
+  path,
+  { method = 'GET', body, params, signal, isFormData, responseType } = {},
+) {
+  const headers = {}
+  if (!isFormData && body !== undefined) {
+    headers['Content-Type'] = 'application/json'
   }
 
-  return data
+  try {
+    const response = await apiClient.request({
+      url: path,
+      method,
+      data: body,
+      params: cleanParams(params),
+      signal,
+      headers,
+      responseType,
+    })
+
+    if (response.status === 204) return null
+    if (responseType === 'blob') return response.data
+    return response.data === '' ? null : (response.data ?? null)
+  } catch (error) {
+    if (isRequestCanceled(error)) throw error
+    throw await normalizeError(error)
+  }
 }
 
 export const api = {
@@ -92,30 +117,29 @@ export const api = {
       body: formData,
       isFormData: true,
     }),
-  download: async (path, { params, filename } = {}) => {
-    let response
+  blob: (path, options) =>
+    request(path, {
+      ...options,
+      method: 'GET',
+      responseType: 'blob',
+    }),
+  download: async (path, { params, filename, signal } = {}) => {
+    let blob
     try {
-      response = await fetch(`${BASE_URL}${path}${buildQuery(params)}`, {
-        credentials: 'include',
+      const response = await apiClient.get(path, {
+        params: cleanParams(params),
+        responseType: 'blob',
+        signal,
       })
-    } catch {
-      throw new ApiError({
-        code: 'NETWORK_ERROR',
-        message: 'Tidak dapat terhubung ke server. Periksa koneksi Anda.',
-        status: 0,
-      })
-    }
-
-    if (!response.ok) {
-      const data = await parseBody(response)
-      throw new ApiError({
-        code: data?.error?.code || 'DOWNLOAD_FAILED',
-        message: data?.error?.message || 'Gagal mengunduh berkas.',
-        status: response.status,
+      blob = response.data
+    } catch (error) {
+      if (isRequestCanceled(error)) throw error
+      throw await normalizeError(error, {
+        defaultCode: 'DOWNLOAD_FAILED',
+        defaultMessage: 'Gagal mengunduh berkas.',
       })
     }
 
-    const blob = await response.blob()
     const objectUrl = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = objectUrl

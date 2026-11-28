@@ -1,3 +1,5 @@
+import axios from 'axios'
+
 import { env } from '../../config/env.js'
 import { ApiError } from '../errors.js'
 
@@ -46,9 +48,6 @@ export async function sendWhatsappMessage({
     throw new ApiError(400, 'WA_MESSAGE_INVALID', 'Isi pesan WhatsApp tidak boleh kosong.')
   }
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), env.FONNTE_TIMEOUT_MS)
-
   try {
     let requestBody
     const headers = {
@@ -81,19 +80,22 @@ export async function sendWhatsappMessage({
       if (url) payload.url = url
       if (parsedInboxId) payload.inboxid = parsedInboxId
       headers['Content-Type'] = 'application/json'
-      requestBody = JSON.stringify(payload)
+      requestBody = payload
     }
 
-    const response = await fetch(`${env.FONNTE_API_URL.replace(/\/$/, '')}/send`, {
-      method: 'POST',
-      headers,
-      body: requestBody,
-      signal: controller.signal,
-    })
+    const response = await axios.post(
+      `${env.FONNTE_API_URL.replace(/\/$/, '')}/send`,
+      requestBody,
+      {
+        headers,
+        timeout: env.FONNTE_TIMEOUT_MS,
+        validateStatus: () => true,
+      },
+    )
 
-    const data = await response.json().catch(() => null)
+    const data = response.data && typeof response.data === 'object' ? response.data : null
 
-    if (!response.ok || data?.status === false) {
+    if (response.status < 200 || response.status >= 300 || data?.status === false) {
       throw new ApiError(
         502,
         'WA_SEND_FAILED',
@@ -104,11 +106,9 @@ export async function sendWhatsappMessage({
     return data
   } catch (error) {
     if (error instanceof ApiError) throw error
-    if (error?.name === 'AbortError') {
+    if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
       throw new ApiError(504, 'WA_TIMEOUT', 'Fonnte tidak merespons tepat waktu.')
     }
     throw new ApiError(502, 'WA_UNREACHABLE', 'Tidak dapat menghubungi layanan Fonnte.')
-  } finally {
-    clearTimeout(timer)
   }
 }

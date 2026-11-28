@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 
+import axios from 'axios'
+
 import { env } from '../../config/env.js'
 import { ApiError } from '../errors.js'
 
@@ -32,9 +34,6 @@ export async function createQrisPayment({
     )
   }
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), env.SUMOPOD_TIMEOUT_MS)
-
   try {
     const requestBody = {
       order_id: orderNumber,
@@ -53,24 +52,23 @@ export async function createQrisPayment({
       requestBody.cancel_return_url = cancelUrl
     }
 
-    const response = await fetch(`${baseUrl()}/api/v1/payments`, {
-      method: 'POST',
+    const response = await axios.post(`${baseUrl()}/api/v1/payments`, requestBody, {
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
         'X-Api-Key': env.SUMOPOD_API_KEY.trim(),
       },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
+      timeout: env.SUMOPOD_TIMEOUT_MS,
+      validateStatus: () => true,
     })
 
-    const payload = await response.json().catch(() => null)
+    const payload = response.data && typeof response.data === 'object' ? response.data : null
     const data = payload?.data || payload
 
     const paymentId = data?.payment_id || data?.id
     const paymentLinkUrl = data?.payment_link_url || data?.payment_url
 
-    if (!response.ok || !paymentId || !paymentLinkUrl) {
+    if (response.status < 200 || response.status >= 300 || !paymentId || !paymentLinkUrl) {
       const errorMsg =
         (typeof payload?.error === 'string' && payload?.details
           ? `${payload.error}: ${payload.details}`
@@ -91,12 +89,10 @@ export async function createQrisPayment({
     }
   } catch (error) {
     if (error instanceof ApiError) throw error
-    if (error?.name === 'AbortError') {
+    if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
       throw new ApiError(504, 'PAYMENT_TIMEOUT', 'Payment gateway tidak merespons tepat waktu.')
     }
     throw new ApiError(502, 'PAYMENT_UNREACHABLE', 'Tidak dapat menghubungi payment gateway.')
-  } finally {
-    clearTimeout(timer)
   }
 }
 

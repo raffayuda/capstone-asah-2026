@@ -1,3 +1,5 @@
+import * as DialogPrimitive from '@radix-ui/react-dialog'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   Bot,
   Boxes,
@@ -13,14 +15,13 @@ import {
   ShoppingCart,
   UserRound,
   Users,
+  X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
@@ -38,6 +39,7 @@ import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints } from '@/lib/api'
 import { ROLE_LABEL } from '@/lib/constants'
 import { initials } from '@/lib/format'
+import { easeOut } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 const navGroups = [
@@ -258,36 +260,69 @@ export function DashboardLayout() {
         </div>
       </div>
 
-      <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-        <DialogContent className="top-3 bottom-3 left-3 max-w-72 translate-y-0">
-          <DialogHeader>
-            <DialogTitle>Menu navigasi</DialogTitle>
-            <DialogDescription>
-              Login sebagai {ROLE_LABEL[user?.role] || user?.role}.
-            </DialogDescription>
-          </DialogHeader>
+      <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
+        <AnimatePresence>
+          {mobileOpen ? (
+            <DialogPrimitive.Portal forceMount>
+              <DialogPrimitive.Overlay asChild>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.22, ease: easeOut }}
+                  className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px]"
+                />
+              </DialogPrimitive.Overlay>
+              <DialogPrimitive.Content asChild>
+                <motion.div
+                  initial={{ x: '-100%', opacity: 0.6 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: '-100%', opacity: 0.6 }}
+                  transition={{ duration: 0.28, ease: easeOut }}
+                  className="fixed top-3 bottom-3 left-3 z-50 flex w-[calc(100%-2rem)] max-w-72 flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-lg focus:outline-none"
+                >
+                  <DialogHeader>
+                    <DialogTitle>Menu navigasi</DialogTitle>
+                    <DialogDescription>
+                      Login sebagai {ROLE_LABEL[user?.role] || user?.role}.
+                    </DialogDescription>
+                  </DialogHeader>
 
-          <nav className="flex flex-col gap-1 overflow-y-auto">
-            {mobileItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={() => setMobileOpen(false)}
-                className={(state) => navItemClass(state, false)}
-              >
-                <item.icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-                {item.to === '/dashboard/pesanan' && newOrderCount > 0 ? (
-                  <span className="ml-auto border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
-                    {newOrderCount}
-                  </span>
-                ) : null}
-              </NavLink>
-            ))}
-          </nav>
-        </DialogContent>
-      </Dialog>
+                  <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
+                    {mobileItems.map((item) => (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        end={item.end}
+                        onClick={() => setMobileOpen(false)}
+                        className={(state) => navItemClass(state, false)}
+                      >
+                        <item.icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                        {item.to === '/dashboard/pesanan' && newOrderCount > 0 ? (
+                          <span className="ml-auto border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
+                            {newOrderCount}
+                          </span>
+                        ) : null}
+                        {item.to === '/dashboard/pelanggan' && dueSubscriptions > 0 ? (
+                          <span className="ml-auto border border-amber-200 bg-amber-50 px-1.5 font-mono text-[9px] leading-4 text-amber-700">
+                            {dueSubscriptions}
+                          </span>
+                        ) : null}
+                      </NavLink>
+                    ))}
+                  </nav>
+
+                  <DialogPrimitive.Close className="absolute top-4 right-4 rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-brand-200 focus-visible:outline-none">
+                    <X className="size-4" aria-hidden="true" />
+                    <span className="sr-only">Tutup</span>
+                  </DialogPrimitive.Close>
+                </motion.div>
+              </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+          ) : null}
+        </AnimatePresence>
+      </DialogPrimitive.Root>
     </div>
   )
 }

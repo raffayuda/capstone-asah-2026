@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import axios from 'axios'
+
 import { env } from '../../config/env.js'
 import { classifyMessage } from '../ai/classifier.js'
 import { respondToMessage } from '../ai/chat.js'
@@ -432,14 +434,16 @@ function sanitizeExtension(extension, mimeType) {
 
 /** Salin lampiran dari Fonnte (URL sementara) ke penyimpanan privat server. */
 async function downloadAttachment({ messageId, url, extension }) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), env.FONNTE_TIMEOUT_MS)
-
   try {
-    const response = await fetch(url, { signal: controller.signal })
-    if (!response.ok) return null
+    const response = await axios.get(url, {
+      responseType: 'arraybuffer',
+      timeout: env.FONNTE_TIMEOUT_MS,
+      maxContentLength: env.WA_MEDIA_MAX_BYTES,
+      validateStatus: () => true,
+    })
+    if (response.status < 200 || response.status >= 300) return null
 
-    let mimeType = response.headers.get('content-type') ?? ''
+    let mimeType = String(response.headers?.['content-type'] ?? '')
     const ext = sanitizeExtension(extension, mimeType)
     const isImageExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext)
     const isImageMime = mimeType.startsWith('image/')
@@ -449,7 +453,7 @@ async function downloadAttachment({ messageId, url, extension }) {
       mimeType = `image/${ext === 'jpg' ? 'jpeg' : ext}`
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer())
+    const buffer = Buffer.from(response.data)
     if (buffer.length === 0 || buffer.length > env.WA_MEDIA_MAX_BYTES) return null
 
     const fileName = `${crypto.randomUUID()}.${ext || 'jpg'}`
@@ -463,8 +467,6 @@ async function downloadAttachment({ messageId, url, extension }) {
     return { fileName, mimeType, buffer }
   } catch {
     return null
-  } finally {
-    clearTimeout(timer)
   }
 }
 

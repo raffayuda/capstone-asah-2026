@@ -1,3 +1,4 @@
+import { env } from '../../config/env.js'
 import { ApiError } from '../errors.js'
 import { classifyMessage } from './classifier.js'
 import { buildKnowledgeContext, loadKnowledgeBase } from './knowledge.js'

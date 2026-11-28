@@ -53,7 +53,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { api, endpoints } from '@/lib/api'
+import { api, endpoints, isRequestCanceled } from '@/lib/api'
 import { useAuth } from '@/context/auth-context'
 import { useApiResource } from '@/hooks/useApiResource'
 import {
@@ -86,33 +86,34 @@ export function TransaksiDetail() {
   const proof = data?.paymentProof ?? null
 
   useEffect(() => {
+    let active = true
     let objectUrl = null
+    const controller = new AbortController()
 
     async function loadProof() {
       if (!proof) return
       setProofLoading(true)
       setProofError(null)
       try {
-        const response = await fetch(
-          `${import.meta.env.VITE_API_URL || '/api'}${endpoints.transactions}/${id}/proof`,
-          { credentials: 'include' },
-        )
-        if (!response.ok) {
-          throw new Error('Gagal memuat bukti pembayaran')
-        }
-        const blob = await response.blob()
+        const blob = await api.blob(`${endpoints.transactions}/${id}/proof`, {
+          signal: controller.signal,
+        })
+        if (!active) return
         objectUrl = URL.createObjectURL(blob)
         setProofUrl(objectUrl)
       } catch (error) {
-        setProofError(error.message)
+        if (!active || isRequestCanceled(error)) return
+        setProofError(error.message || 'Gagal memuat bukti pembayaran')
       } finally {
-        setProofLoading(false)
+        if (active) setProofLoading(false)
       }
     }
 
     loadProof()
 
     return () => {
+      active = false
+      controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [id, proof])

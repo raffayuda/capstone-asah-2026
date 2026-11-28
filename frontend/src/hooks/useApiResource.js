@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ApiError } from '@/lib/api'
+import { ApiError, isRequestCanceled } from '@/lib/api'
 
 function toApiError(caught) {
   if (caught instanceof ApiError) return caught
@@ -51,7 +51,7 @@ export function useApiResource(fetcher, deps = [], { enabled = true } = {}) {
         setError(null)
       })
       .catch((caught) => {
-        if (!active || caught.name === 'AbortError') return
+        if (!active || isRequestCanceled(caught)) return
         setError(toApiError(caught))
       })
       .finally(() => {

@@ -1,3 +1,5 @@
+import axios from 'axios'
+
 import { env } from '../../config/env.js'
 
 /**
@@ -31,25 +33,26 @@ export async function classifyMessage(text) {
   }
 
   const baseUrl = env.AI_SERVICE_URL.replace(/\/$/, '')
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), env.CLASSIFIER_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`${baseUrl}/classify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: controller.signal,
-    })
+    const response = await axios.post(
+      `${baseUrl}/classify`,
+      { text },
+      {
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        timeout: env.CLASSIFIER_TIMEOUT_MS,
+        validateStatus: () => true,
+      },
+    )
 
-    if (!response.ok) {
+    if (response.status < 200 || response.status >= 300) {
       return {
         available: false,
         reason: `Layanan klasifikasi mengembalikan status ${response.status}.`,
       }
     }
 
-    const data = await response.json()
+    const data = response.data
     const label = isKnownLabel(data?.label) ? data.label : 'lainnya'
 
     return {
@@ -61,12 +64,10 @@ export async function classifyMessage(text) {
       modelVersion: data?.model_version ?? null,
     }
   } catch (error) {
-    const reason =
-      error?.name === 'AbortError'
-        ? 'Layanan klasifikasi melewati batas waktu.'
-        : 'Tidak dapat menghubungi layanan klasifikasi.'
+    const isTimeout = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT'
+    const reason = isTimeout
+      ? 'Layanan klasifikasi melewati batas waktu.'
+      : 'Tidak dapat menghubungi layanan klasifikasi.'
     return { available: false, reason }
-  } finally {
-    clearTimeout(timer)
   }
 }
