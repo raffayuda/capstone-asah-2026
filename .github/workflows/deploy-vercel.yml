@@ -1,0 +1,215 @@
+name: Deploy to Vercel
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-deploy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Vercel
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+      TARGET: production
+      FORCE: true
+      REPO_NAME: ${{ github.event.repository.name }}
+      GIT_REF: ${{ github.ref_name }}
+      GIT_SHA: ${{ github.sha }}
+
+    steps:
+      - name: Trigger Vercel deployment
+        run: |
+          set -euo pipefail
+
+          missing=()
+
+          [[ -n "${VERCEL_TOKEN}" ]] || missing+=("VERCEL_TOKEN")
+          [[ -n "${VERCEL_ORG_ID}" ]] || missing+=("VERCEL_ORG_ID")
+          [[ -n "${VERCEL_PROJECT_ID}" ]] || missing+=("VERCEL_PROJECT_ID")
+
+          if ((${#missing[@]})); then
+            echo "Missing GitHub Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+
+          api() {
+            local method="$1"
+            local path="$2"
+            shift 2
+
+            curl -sS \
+              -X "${method}" \
+              "https://api.vercel.com${path}" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+              -H "Content-Type: application/json" \
+              "$@"
+          }
+
+          print_fail_logs() {
+            local deployment_id="$1"
+            local info events
+
+            info="$(api GET "/v13/deployments/${deployment_id}?teamId=${VERCEL_ORG_ID}")"
+
+            echo "::error::Vercel deployment ${deployment_id} failed"
+
+            jq -r \
+              '"readyState=\(.readyState // "unknown") substate=\(.readySubstate // "-") error=\(.errorMessage // "none")"' \
+              <<<"${info}" || true
+
+            echo "----- Vercel build logs -----"
+
+            events="$(api GET "/v3/deployments/${deployment_id}/events?builds=1&direction=forward&limit=-1&teamId=${VERCEL_ORG_ID}")"
+
+            jq -r '
+              (if type == "array" then .
+               elif (.events | type) == "array" then .events
+               else []
+               end)
+              | .[]?
+              | (.payload.text // .text // empty)
+              | select(length > 0)
+            ' <<<"${events}" | tail -n 200
+          }
+
+          wait_for_deployment() {
+            local deployment_id="$1"
+            local url="$2"
+
+            echo "Waiting for ${deployment_id}..."
+
+            for _ in $(seq 1 90); do
+              local status_json state
+
+              status_json="$(api GET "/v13/deployments/${deployment_id}?teamId=${VERCEL_ORG_ID}")"
+
+              state="$(jq -r '.readyState // empty' <<<"${status_json}")"
+
+              echo "readyState=${state}"
+
+              case "${state}" in
+                READY)
+                  echo ""
+                  echo "========================================"
+                  echo "Deployment berhasil!"
+                  echo "URL: https://${url}"
+                  echo "Commit: ${GIT_SHA:0:7}"
+                  echo "========================================"
+                  return 0
+                  ;;
+
+                ERROR|CANCELED)
+                  print_fail_logs "${deployment_id}"
+                  return 1
+                  ;;
+              esac
+
+              sleep 10
+            done
+
+            echo "Timed out waiting for deployment"
+            print_fail_logs "${deployment_id}"
+            return 1
+          }
+
+          list_qs="projectId=${VERCEL_PROJECT_ID}&limit=30&state=READY&teamId=${VERCEL_ORG_ID}"
+          list_qs="${list_qs}&target=production"
+
+          echo "Looking up latest READY production deployment..."
+
+          listed="$(api GET "/v6/deployments?${list_qs}")"
+
+          previous_id="$(jq -r --arg ref "${GIT_REF}" '
+            [
+              .deployments[]?
+              | select(.readyState == "READY")
+              | select(.gitSource != null or .meta.githubCommitRef != null)
+            ] as $all
+            |
+            (
+              ($all | map(
+                select(
+                  (.gitSource.ref // .meta.githubCommitRef // "") == $ref
+                )
+              ))
+              + $all
+            )
+            | .[0].uid // empty
+          ' <<<"${listed}")"
+
+          if [[ -z "${previous_id}" ]]; then
+            echo "No READY git deployment found."
+
+            echo ""
+            echo "Pastikan project Vercel sudah terhubung dengan repository GitHub."
+            echo ""
+
+            jq '{
+              deployments: [
+                .deployments[]? |
+                {
+                  uid,
+                  readyState,
+                  url,
+                  gitSource
+                }
+              ]
+            }' <<<"${listed}"
+
+            exit 1
+          fi
+
+          echo "Using deployment: ${previous_id}"
+          echo "Redeploying with latest Git commit..."
+
+          payload="$(jq -n \
+            --arg name "${REPO_NAME}" \
+            --arg project "${VERCEL_PROJECT_ID}" \
+            --arg deploymentId "${previous_id}" \
+            '{
+              name: $name,
+              project: $project,
+              deploymentId: $deploymentId,
+              withLatestCommit: true,
+              target: "production"
+            }'
+          )"
+
+          created="$(api POST \
+            "/v13/deployments?skipAutoDetectionConfirmation=1&teamId=${VERCEL_ORG_ID}&forceNew=1" \
+            -d "${payload}"
+          )"
+
+          if jq -e '.error? // empty' <<<"${created}" >/dev/null 2>&1; then
+            echo "Redeploy failed:"
+            jq '.' <<<"${created}"
+            exit 1
+          fi
+
+          id="$(jq -r '.id // .uid // empty' <<<"${created}")"
+          url="$(jq -r '.url // empty' <<<"${created}")"
+
+          if [[ -z "${id}" ]]; then
+            echo "Unexpected Vercel response:"
+            jq '.' <<<"${created}"
+            exit 1
+          fi
+
+          echo "Deployment ID: ${id}"
+          echo "Deployment URL: https://${url}"
+
+          wait_for_deployment "${id}" "${url}"

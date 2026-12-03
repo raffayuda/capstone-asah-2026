@@ -7,3 +7,6 @@ services/*
 /PRD_APP.md
 /PRD_CAPSTONE.md
 /PROMPT-MODEL.md
+
+.vercel
+.env*
