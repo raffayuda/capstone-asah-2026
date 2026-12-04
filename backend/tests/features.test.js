@@ -238,7 +238,41 @@ describe('Delivery ETA, Water Quality, & Telegram Bot', () => {
 
     const tgReplyPhoto = tgRequests.find((r) => r.url.endsWith('/sendPhoto'))
     assert.ok(tgReplyPhoto, 'Bot harus kirim QRIS beserta rincian pesanan')
-    assert.doesNotMatch(tgReplyPhoto.raw || '', /Atas nama siapa pemesanannya\?/i)
+    assert.doesNotMatch(tgReplyPhoto.body || '', /Atas nama siapa pemesanannya\?/i)
+
+    // 5. Setelah order selesai (dan bahkan jika ada order WEB lain), sapaan pesan baru tidak boleh membajak order lama
+    await prisma.order.create({
+      data: {
+        orderNumber: 'ORD-TEST-WEB-HIJACK',
+        source: 'WEB',
+        status: 'BARU',
+        fulfillmentType: 'PICKUP',
+        customerId: order.customerId,
+        customerName: 'Pesanan Web Palsu',
+        customerPhone: '6281299988877',
+        paymentMethod: 'NON_TUNAI',
+      },
+    })
+
+    tgRequests.length = 0
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90005,
+        message: {
+          message_id: 5,
+          chat: { id: 888111222, type: 'private' },
+          from: { id: 888111222, first_name: 'Raffa', username: 'raffa_tg', is_bot: false },
+          text: 'halo saya mau pesen galon',
+        },
+      })
+      .expect(200)
+
+    const greetingReply = tgRequests.find((r) => r.url.endsWith('/sendMessage'))
+    assert.ok(greetingReply, 'Bot harus membalas dengan formulir pesanan baru, bukan foto QRIS order lama')
+    assert.match(greetingReply.body || '', /Atas nama siapa pemesanannya\?/i)
+    assert.doesNotMatch(greetingReply.body || '', /Pesanan Web Palsu|ORD-TEST-WEB-HIJACK/i)
   })
 
   test('Water quality overview, upload foto + pH + TDS, dan catat backwash filter', async () => {

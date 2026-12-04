@@ -131,12 +131,32 @@ async function findOpenTelegramOrder(customer) {
   return prisma.order.findFirst({
     where: {
       customerId: customer.id,
+      source: 'TELEGRAM',
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
       createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
     },
     orderBy: { createdAt: 'desc' },
     include: { items: true },
   })
+}
+
+function isExistingOrderStillEditable(existing, draft, message) {
+  if (!existing) return false
+  const isComplete =
+    (existing.items?.length || 0) > 0 &&
+    Boolean(existing.paymentMethod) &&
+    (existing.fulfillmentType === 'PICKUP' || Boolean(existing.address))
+
+  if (!isComplete) return true
+
+  const asksModification = /\b(ubah|ganti|revisi|ralat|koreksi|edit|tambahan|pesanan\s+(?:tadi|barusan|sebelumnya))\b/i.test(
+    String(message ?? ''),
+  )
+  if (asksModification) return true
+
+  // Jika pesanan sebelumnya sudah lengkap dan pesan baru hanya sapaan/niat pesan baru ("halo mau pesen galon")
+  // atau sudah menyebut item baru lagi, anggap ini pesanan BARU, jangan bajak pesanan lama.
+  return false
 }
 
 async function findActiveOrderForProof(customer) {
@@ -272,9 +292,9 @@ async function buildEffectiveTelegramDraft({ chatId, currentId, body, products, 
   return hasPartialOrderData(currentDraft) ? mergeOrderDrafts(merged, currentDraft) : currentDraft
 }
 
-async function processOrUpdateTelegramOrder({ customer, message, contactName, products, draft }) {
-  const existing = await findOpenTelegramOrder(customer)
-  if (existing) {
+async function processOrUpdateTelegramOrder({ customer, message, contactName, products, draft, existingOrder = null }) {
+  const existing = existingOrder ?? (await findOpenTelegramOrder(customer))
+  if (existing && isExistingOrderStillEditable(existing, draft, message)) {
     const updates = {}
     if (draft.customerName && existing.customerName !== draft.customerName) {
       updates.customerName = draft.customerName
@@ -487,7 +507,9 @@ export async function handleTelegramUpdate(update) {
       select: { id: true, name: true, price: true },
       orderBy: { createdAt: 'asc' },
     })
-    const existing = await findOpenTelegramOrder(customer)
+    const rawExisting = await findOpenTelegramOrder(customer)
+    const preliminaryDraft = body ? parseOrderDraft({ message: body, products }) : null
+    const existing = isExistingOrderStillEditable(rawExisting, preliminaryDraft, body) ? rawExisting : null
     const draft = await buildEffectiveTelegramDraft({
       chatId,
       currentId: inbound.id,
@@ -518,6 +540,7 @@ export async function handleTelegramUpdate(update) {
           contactName,
           products,
           draft: draft || { items: [] },
+          existingOrder: existing,
         })
         order = result.order
         if (order?.id) {

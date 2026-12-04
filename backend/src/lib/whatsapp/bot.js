@@ -220,12 +220,26 @@ async function findOpenOrder(sender) {
   return prisma.order.findFirst({
     where: {
       customerPhone: { in: [sender, phone] },
+      source: 'WHATSAPP',
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
       createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
     },
     orderBy: { createdAt: 'desc' },
     include: { items: true },
   })
+}
+
+function isWhatsappOrderEditable(existing, message) {
+  if (!existing) return false
+  const isComplete =
+    (existing.items?.length || 0) > 0 &&
+    Boolean(existing.paymentMethod) &&
+    (existing.fulfillmentType === 'PICKUP' || Boolean(existing.address))
+
+  if (!isComplete) return true
+  return /\b(ubah|ganti|revisi|ralat|koreksi|edit|tambahan|pesanan\s+(?:tadi|barusan|sebelumnya))\b/i.test(
+    String(message ?? ''),
+  )
 }
 
 async function findActiveOrderForProof(sender) {
@@ -323,9 +337,11 @@ async function buildEffectiveWhatsappDraft({ sender, currentId, body, products, 
   return hasPartialOrderData(currentDraft) ? mergeOrderDrafts(merged, currentDraft) : currentDraft
 }
 
-async function createDraftOrder({ message, sender, contactName, products, draft: preParsedDraft }) {
-  const existing = await findOpenOrder(sender)
-  if (existing) return { order: existing, created: false }
+async function createDraftOrder({ message, sender, contactName, products, draft: preParsedDraft, allowDuplicateOpen = false }) {
+  if (!allowDuplicateOpen) {
+    const existing = await findOpenOrder(sender)
+    if (existing && isWhatsappOrderEditable(existing, message)) return { order: existing, created: false }
+  }
 
   const productList =
     products ||
@@ -388,9 +404,9 @@ async function createDraftOrder({ message, sender, contactName, products, draft:
   return { order, created: true }
 }
 
-async function processOrUpdateDraftOrder({ message, sender, contactName, products, draft }) {
-  const existing = await findOpenOrder(sender)
-  if (existing) {
+async function processOrUpdateDraftOrder({ message, sender, contactName, products, draft, existingOrder = null }) {
+  const existing = existingOrder ?? (await findOpenOrder(sender))
+  if (existing && isWhatsappOrderEditable(existing, message)) {
     const updates = {}
     if (draft.customerName && (!existing.customerName || existing.customerName !== draft.customerName)) {
       updates.customerName = draft.customerName
@@ -443,7 +459,7 @@ async function processOrUpdateDraftOrder({ message, sender, contactName, product
     return { order: null, created: false }
   }
 
-  return createDraftOrder({ message, sender, contactName, products, draft })
+  return createDraftOrder({ message, sender, contactName, products, draft, allowDuplicateOpen: true })
 }
 
 function sanitizeExtension(extension, mimeType) {
@@ -601,7 +617,8 @@ export async function handleInboundMessage(payload) {
       select: { id: true, name: true, price: true },
       orderBy: { createdAt: 'asc' },
     })
-    const existing = await findOpenOrder(sender)
+    const rawExisting = await findOpenOrder(sender)
+    const existing = isWhatsappOrderEditable(rawExisting, body) ? rawExisting : null
     const draft = body
       ? await buildEffectiveWhatsappDraft({
           sender,
@@ -637,6 +654,7 @@ export async function handleInboundMessage(payload) {
           contactName,
           products,
           draft,
+          existingOrder: existing,
         })
         order = result.order
         if (order?.id) {

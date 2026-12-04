@@ -80,6 +80,9 @@ const ownerAccount = {
 
 let ownerUser = null
 let testProduct = null
+const createdOrderIds = []
+const testPhoneSuffix = String(Date.now()).slice(-6)
+const payPhone = (tag) => `08199${testPhoneSuffix}${tag}`
 
 before(async () => {
   await prisma.depotProfile.upsert({
@@ -99,6 +102,14 @@ before(async () => {
 })
 
 after(async () => {
+  if (createdOrderIds.length > 0) {
+    await prisma.paymentIntent.deleteMany({ where: { orderId: { in: createdOrderIds } } })
+    await prisma.orderPaymentProof.deleteMany({ where: { orderId: { in: createdOrderIds } } })
+    await prisma.orderEvent.deleteMany({ where: { orderId: { in: createdOrderIds } } })
+    await prisma.orderItem.deleteMany({ where: { orderId: { in: createdOrderIds } } })
+    await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } })
+  }
+  await prisma.customer.deleteMany({ where: { phone: { startsWith: `628199${testPhoneSuffix}` } } })
   if (testProduct?.id) {
     await prisma.product.deleteMany({ where: { id: testProduct.id } })
   }
@@ -130,7 +141,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .post('/api/public/orders')
       .send({
         customerName: 'Budi Santoso',
-        customerPhone: '081234567890',
+        customerPhone: payPhone('01'),
         fulfillmentType: 'PICKUP',
         paymentMethod: 'NON_TUNAI',
         items: [{ productId: testProduct.id, quantity: 2 }],
@@ -138,6 +149,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .expect(201)
 
     const order = orderRes.body.data
+    createdOrderIds.push(order.id)
     assert.ok(order.orderNumber)
     assert.ok(order.accessToken)
     assert.equal(order.paymentStatus, 'BELUM_BAYAR')
@@ -180,7 +192,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .post('/api/public/orders')
       .send({
         customerName: 'Siti Aminah',
-        customerPhone: '081298765432',
+        customerPhone: payPhone('02'),
         fulfillmentType: 'PICKUP',
         paymentMethod: 'NON_TUNAI',
         items: [{ productId: testProduct.id, quantity: 1 }],
@@ -188,6 +200,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .expect(201)
 
     const order = orderRes.body.data
+    createdOrderIds.push(order.id)
 
     // 2. Buat pembayaran QRIS
     const payRes = await request(app)
@@ -245,7 +258,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .post('/api/public/orders')
       .send({
         customerName: 'Joko Widodo',
-        customerPhone: '081211112222',
+        customerPhone: payPhone('03'),
         fulfillmentType: 'PICKUP',
         paymentMethod: 'NON_TUNAI',
         items: [{ productId: testProduct.id, quantity: 1 }],
@@ -253,6 +266,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .expect(201)
 
     const order = orderRes.body.data
+    createdOrderIds.push(order.id)
 
     const payRes = await request(app)
       .post(`/api/public/orders/${order.orderNumber}/pay?token=${order.accessToken}`)
@@ -297,7 +311,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .post('/api/public/orders')
       .send({
         customerName: 'Pelanggan Kasir',
-        customerPhone: '081233334444',
+        customerPhone: payPhone('04'),
         fulfillmentType: 'PICKUP',
         paymentMethod: 'NON_TUNAI',
         items: [{ productId: testProduct.id, quantity: 2 }],
@@ -305,6 +319,7 @@ describe('SumoPod QRIS Sandbox Payment', () => {
       .expect(201)
 
     const order = orderRes.body.data
+    createdOrderIds.push(order.id)
 
     const staffPayRes = await agent
       .post(`/api/orders/${order.id}/pay`)
