@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { after, before, describe, test } from 'node:test'
+
+process.env.NODE_ENV = 'test'
+process.env.TELEGRAM_BOT_TOKEN = 'test_tg_token_123'
+process.env.TELEGRAM_BOT_ENABLED = 'true'
+process.env.TELEGRAM_WEBHOOK_SECRET = 'tg_secret_test_abc'
+process.env.TELEGRAM_REPLY_MODE = 'rules'
+process.env.TELEGRAM_AUTO_ORDER = 'true'
+
+const ONE_PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+const tgRequests = []
+let mlRequests = []
+
+const mockServer = http.createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const raw = Buffer.concat(chunks).toString('utf8')
+
+  if (req.url.startsWith('/bot')) {
+    tgRequests.push({ method: req.method, url: req.url, body: raw })
+
+    if (req.url.endsWith('/getMe')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, result: { id: 999, username: 'tirtamandiri_bot', first_name: 'Tirta' } }))
+      return
+    }
+    if (req.url.endsWith('/getFile')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, result: { file_id: 'file_123', file_path: 'photos/proof.png' } }))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, result: { message_id: 777 } }))
+    return
+  }
+
+  if (req.url.startsWith('/file/bot')) {
+    res.writeHead(200, { 'Content-Type': 'image/png' })
+    res.end(ONE_PIXEL_PNG)
+    return
+  }
+
+  if (req.url === '/predict-delivery-eta') {
+    mlRequests.push({ url: req.url, body: JSON.parse(raw || '{}') })
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        estimated_minutes: 24,
+        min_minutes: 18,
+        max_minutes: 30,
+        selected_model: 'ridge',
+        mae_minutes: 6.1,
+      }),
+    )
+    return
+  }
+
+  if (req.url === '/predict-water-quality') {
+    mlRequests.push({ url: req.url, body: JSON.parse(raw || '{}') })
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        risk_status: 'AMAN',
+        reasons: ['pH 7.1 berada dalam rentang ideal.', 'Analisis visual foto tampak jernih.'],
+        recommended_action: 'Kualitas air terpantau normal.',
+        tabular_prediction: {
+          potable_probability: 0.78,
+          predicted_potable: true,
+          measured_features: ['ph', 'Solids'],
+          imputed_features: [],
+        },
+        image_prediction: {
+          visual_label: 'CLEAN',
+          clean_probability: 0.92,
+          dirty_probability: 0.08,
+          stats: { brightness: 0.9 },
+        },
+      }),
+    )
+    return
+  }
+
+  res.writeHead(404)
+  res.end()
+})
+
+await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
+const port = mockServer.address().port
+process.env.TELEGRAM_API_URL = `http://127.0.0.1:${port}`
+process.env.ML_SERVICE_URL = `http://127.0.0.1:${port}`
+
+const { default: request } = await import('supertest')
+const { createApp } = await import('../src/app.js')
+const { createInternalUser } = await import('../src/lib/auth-config.js')
+const { prisma } = await import('../src/lib/prisma.js')
+
+const app = createApp()
+let ownerAgent
+
+before(async () => {
+  await prisma.product.upsert({
+    where: { id: 'test-galon-19' },
+    update: { isActive: true, price: 6000 },
+    create: { id: 'test-galon-19', name: 'Galon 19 Liter', price: 6000, isActive: true },
+  })
+  await createInternalUser({
+    name: 'Tester Owner',
+    email: 'wq-owner@test.local',
+    username: 'wqowner_test',
+    password: 'password123',
+    role: 'OWNER',
+  }).catch(() => {})
+  ownerAgent = request.agent(app)
+  await ownerAgent
+    .post('/api/auth/sign-in/email')
+    .send({ email: 'wq-owner@test.local', password: 'password123' })
+    .expect(200)
+})
+
+after(async () => {
+  await prisma.waterQualityCheck.deleteMany({ where: { notes: 'test_check_auto' } })
+  await prisma.telegramMessage.deleteMany({ where: { chatId: '888111222' } })
+  await prisma.order.deleteMany({ where: { customerPhone: '6281299988877' } })
+  await prisma.customer.deleteMany({ where: { phone: '6281299988877' } })
+  await prisma.user.deleteMany({ where: { email: 'wq-owner@test.local' } })
+  await new Promise((resolve) => mockServer.close(resolve))
+})
+
+describe('Delivery ETA, Water Quality, & Telegram Bot', () => {
+  test('POST /api/public/delivery-eta memanggil ML service dan mengembalikan ETA', async () => {
+    mlRequests = []
+    const res = await request(app)
+      .post('/api/public/delivery-eta')
+      .send({ distanceKm: 4.5, weather: 'Rainy', quantity: 2 })
+      .expect(200)
+
+    assert.equal(res.body.data.estimatedMinutes, 24)
+    assert.equal(res.body.data.source, 'ml_service')
+    assert.equal(mlRequests.length, 1)
+    assert.equal(mlRequests[0].body.distance_km, 4.5)
+  })
+
+  test('Telegram webhook menolak secret token yang salah', async () => {
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'salah')
+      .send({ update_id: 1 })
+      .expect(403)
+  })
+
+  test('Telegram bot menerima kontak, membuat pesanan NON_TUNAI + kirim foto QRIS, dan menerima foto bukti bayar', async () => {
+    tgRequests.length = 0
+
+    // 1. User kirim kontak HP
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90001,
+        message: {
+          message_id: 1,
+          chat: { id: 888111222, type: 'private' },
+          from: { id: 888111222, first_name: 'Budi', username: 'budi_tg', is_bot: false },
+          contact: { phone_number: '081299988877', first_name: 'Budi' },
+        },
+      })
+      .expect(200)
+
+    // 2. User pesan galon non-tunai (harus buat order TELEGRAM & kirim foto QRIS via sendPhoto)
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90002,
+        message: {
+          message_id: 2,
+          chat: { id: 888111222, type: 'private' },
+          from: { id: 888111222, first_name: 'Budi', username: 'budi_tg', is_bot: false },
+          text: 'Saya mau pesan 2 galon 19 liter, diantar ke Jl Mawar No 10, bayar QRIS atas nama Budi',
+        },
+      })
+      .expect(200)
+
+    const order = await prisma.order.findFirst({
+      where: { customerPhone: '6281299988877', source: 'TELEGRAM' },
+      orderBy: { createdAt: 'desc' },
+    })
+    assert.ok(order, 'Pesanan Telegram harus terbuat')
+    assert.equal(order.paymentMethod, 'NON_TUNAI')
+    assert.ok(tgRequests.some((r) => r.url.endsWith('/sendPhoto')), 'Bot harus mengirim foto QRIS via sendPhoto')
+
+    // 3. User kirim foto bukti pembayaran ke Telegram
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90003,
+        message: {
+          message_id: 3,
+          chat: { id: 888111222, type: 'private' },
+          from: { id: 888111222, first_name: 'Budi', username: 'budi_tg', is_bot: false },
+          photo: [{ file_id: 'file_123', width: 200, height: 200 }],
+          caption: 'Ini bukti transfer saya',
+        },
+      })
+      .expect(200)
+
+    const updatedOrder = await prisma.order.findUnique({
+      where: { id: order.id },
+      include: { proof: true },
+    })
+    assert.equal(updatedOrder.paymentStatus, 'MENUNGGU_VERIFIKASI')
+    assert.ok(updatedOrder.proof, 'OrderPaymentProof harus terlampir dari foto Telegram')
+  })
+
+  test('Water quality overview, upload foto + pH + TDS, dan catat backwash filter', async () => {
+    const overviewRes = await ownerAgent.get('/api/water-quality/overview').expect(200)
+    assert.ok(overviewRes.body.data.filters.length >= 1)
+    const filterId = overviewRes.body.data.filters[0].id
+
+    mlRequests = []
+    const checkRes = await ownerAgent
+      .post('/api/water-quality/checks')
+      .field('filterId', filterId)
+      .field('ph', '7.1')
+      .field('tdsPpm', '45')
+      .field('notes', 'test_check_auto')
+      .attach('photo', ONE_PIXEL_PNG, { filename: 'sample.png', contentType: 'image/png' })
+      .expect(201)
+
+    assert.equal(checkRes.body.data.riskStatus, 'AMAN')
+    assert.equal(checkRes.body.data.visualLabel, 'CLEAN')
+    assert.ok(checkRes.body.data.photoStorageKey)
+
+    await ownerAgent
+      .get(`/api/water-quality/checks/${checkRes.body.data.id}/photo`)
+      .expect(200)
+
+    await ownerAgent
+      .post(`/api/water-quality/filters/${filterId}/service`)
+      .send({ action: 'BACKWASH' })
+      .expect(200)
+  })
+})

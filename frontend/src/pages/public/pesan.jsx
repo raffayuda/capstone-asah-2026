@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Bike,
   Check,
+  Clock3,
   Info,
   Minus,
   Plus,
@@ -10,7 +11,7 @@ import {
   Store,
   Wallet,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -19,7 +20,8 @@ import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useApiResource } from '@/hooks/useApiResource'
-import { api, endpoints, pickItems } from '@/lib/api'
+import { api, endpoints, isRequestCanceled, pickItems } from '@/lib/api'
+import { DELIVERY_WEATHER_OPTIONS } from '@/lib/constants'
 import { formatRupiah } from '@/lib/format'
 import { fadeUp } from '@/lib/motion'
 import { rememberOrder } from '@/lib/order-storage'
@@ -119,11 +121,14 @@ export function PesanPublik() {
     customerPhone: '',
     fulfillmentType: 'DELIVERY',
     address: '',
+    distanceKm: '3',
+    weather: 'Clear',
     date: '',
     time: '09:00',
     paymentMethod: 'TUNAI',
     notes: '',
   })
+  const [etaPreview, setEtaPreview] = useState(null)
   const [errors, setErrors] = useState({})
   const [submitError, setSubmitError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
@@ -146,6 +151,43 @@ export function PesanPublik() {
       ? orderConfig.deliveryFee
       : 0
   const total = subtotal + deliveryFee
+  const totalQuantity = selectedItems.reduce((sum, item) => sum + item.quantity, 0) || 1
+
+  useEffect(() => {
+    if (form.fulfillmentType !== 'DELIVERY') {
+      return undefined
+    }
+
+    const controller = new AbortController()
+    const distanceNum = Math.min(Math.max(Number(form.distanceKm) || 3, 0.2), 50)
+    const scheduledAt =
+      form.date && form.time ? new Date(`${form.date}T${form.time}:00`).toISOString() : undefined
+
+    const timer = setTimeout(() => {
+      api
+        .post(
+          endpoints.publicDeliveryEta,
+          {
+            distanceKm: distanceNum,
+            weather: form.weather,
+            quantity: totalQuantity,
+            scheduledAt,
+          },
+          { signal: controller.signal },
+        )
+        .then((response) => {
+          setEtaPreview(response?.data ?? null)
+        })
+        .catch((caught) => {
+          if (!isRequestCanceled(caught)) setEtaPreview(null)
+        })
+    }, 250)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [form.fulfillmentType, form.distanceKm, form.weather, form.date, form.time, totalQuantity])
 
   function setField(key, value) {
     setForm((previous) => ({ ...previous, [key]: value }))
@@ -205,6 +247,9 @@ export function PesanPublik() {
         customerPhone: form.customerPhone.trim(),
         fulfillmentType: form.fulfillmentType,
         address: form.fulfillmentType === 'DELIVERY' ? form.address.trim() : undefined,
+        deliveryDistanceKm:
+          form.fulfillmentType === 'DELIVERY' ? Number(form.distanceKm) || 3 : undefined,
+        deliveryWeather: form.fulfillmentType === 'DELIVERY' ? form.weather : undefined,
         scheduledAt,
         paymentMethod: form.paymentMethod,
         notes: form.notes.trim() || undefined,
@@ -400,19 +445,51 @@ export function PesanPublik() {
               </div>
 
               {form.fulfillmentType === 'DELIVERY' ? (
-                <div className="mt-5 space-y-2">
-                  <Label htmlFor="order-address">Alamat pengantaran</Label>
-                  <Textarea
-                    id="order-address"
-                    value={form.address}
-                    onChange={(event) => setField('address', event.target.value)}
-                    placeholder="Nama jalan, nomor rumah, patokan"
-                    rows={2}
-                    aria-invalid={Boolean(errors.address)}
-                  />
-                  {errors.address ? (
-                    <p className="text-[11.5px] font-medium text-red-700">{errors.address}</p>
-                  ) : null}
+                <div className="mt-5 space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="order-address">Alamat pengantaran</Label>
+                    <Textarea
+                      id="order-address"
+                      value={form.address}
+                      onChange={(event) => setField('address', event.target.value)}
+                      placeholder="Nama jalan, nomor rumah, patokan"
+                      rows={2}
+                      aria-invalid={Boolean(errors.address)}
+                    />
+                    {errors.address ? (
+                      <p className="text-[11.5px] font-medium text-red-700">{errors.address}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="order-distance">Perkiraan jarak dari depot (km)</Label>
+                      <Input
+                        id="order-distance"
+                        type="number"
+                        min="0.5"
+                        max="30"
+                        step="0.5"
+                        value={form.distanceKm}
+                        onChange={(event) => setField('distanceKm', event.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="order-weather">Kondisi cuaca</Label>
+                      <select
+                        id="order-weather"
+                        value={form.weather}
+                        onChange={(event) => setField('weather', event.target.value)}
+                        className="h-10 w-full rounded-[2px] border border-line-strong bg-white px-3 text-[13.5px] text-ink"
+                      >
+                        {DELIVERY_WEATHER_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
               ) : null}
 
@@ -557,6 +634,15 @@ export function PesanPublik() {
                     <span>Total</span>
                     <span className="font-mono tabular-nums">{formatRupiah(total)}</span>
                   </div>
+                  {form.fulfillmentType === 'DELIVERY' && etaPreview ? (
+                    <div className="flex items-start gap-2 border border-brand-200 bg-accent-soft px-3 py-2 text-[11.5px] leading-5 text-accent-dark">
+                      <Clock3 className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Estimasi tiba <strong>±{etaPreview.estimatedMinutes} menit</strong> (rentang{' '}
+                        {etaPreview.minMinutes}–{etaPreview.maxMinutes} mnt).
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 

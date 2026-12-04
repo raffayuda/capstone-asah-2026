@@ -8,6 +8,7 @@ import { env } from '../config/env.js'
 import { respondToMessage } from '../lib/ai/chat.js'
 import { isClassifierConfigured } from '../lib/ai/classifier.js'
 import { isAiEnabled } from '../lib/ai/settings.js'
+import { estimateDeliveryEta } from '../lib/delivery-eta-service.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
 import { notifyOrderStatus } from '../lib/order-notify.js'
@@ -49,6 +50,8 @@ const publicOrderSchema = z.object({
   scheduledAt: z.string().trim().max(40).nullish(),
   paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).default('TUNAI'),
   notes: z.string().trim().max(500).nullish(),
+  deliveryDistanceKm: z.coerce.number().min(0.2).max(50).nullish(),
+  deliveryWeather: z.enum(['Clear', 'Rainy', 'Foggy', 'Windy', 'Snowy']).optional(),
   items: z
     .array(
       z.object({
@@ -58,6 +61,16 @@ const publicOrderSchema = z.object({
     )
     .min(1, 'Pilih minimal satu layanan.')
     .max(20),
+})
+
+const etaSchema = z.object({
+  distanceKm: z.coerce.number().min(0.2).max(50).default(3),
+  weather: z.enum(['Clear', 'Rainy', 'Foggy', 'Windy', 'Snowy']).default('Clear'),
+  trafficLevel: z.enum(['Low', 'Medium', 'High']).optional(),
+  timeOfDay: z.enum(['Morning', 'Afternoon', 'Evening', 'Night']).optional(),
+  vehicleType: z.enum(['Bike', 'Scooter', 'Car']).default('Scooter'),
+  quantity: z.coerce.number().int().min(1).max(99).default(1),
+  scheduledAt: z.string().trim().max(40).nullish(),
 })
 
 const lookupSchema = z.object({
@@ -161,6 +174,19 @@ router.get(
     res.setHeader('Content-Type', 'image/png')
     res.setHeader('Cache-Control', 'public, max-age=86400')
     res.sendFile(qrisPath)
+  }),
+)
+
+router.post(
+  '/delivery-eta',
+  rateLimit({
+    limit: env.PUBLIC_ORDER_RATE_LIMIT * 4,
+    windowMs: env.PUBLIC_ORDER_RATE_WINDOW_MS,
+  }),
+  validate(etaSchema),
+  asyncHandler(async (req, res) => {
+    const eta = await estimateDeliveryEta(req.body)
+    res.json({ data: eta })
   }),
 )
 

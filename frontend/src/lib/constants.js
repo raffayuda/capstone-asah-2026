@@ -47,8 +47,23 @@ export const FULFILLMENT_TYPES = [
 export const ORDER_SOURCES = [
   { value: 'WEB', label: 'Web' },
   { value: 'WHATSAPP', label: 'WhatsApp' },
+  { value: 'TELEGRAM', label: 'Telegram' },
   { value: 'MANUAL', label: 'Manual' },
   { value: 'LANGGANAN', label: 'Langganan' },
+]
+
+export const WATER_FILTER_TYPES = [
+  { value: 'RO_MEMBRANE', label: 'Membran RO' },
+  { value: 'CARBON', label: 'Karbon Aktif' },
+  { value: 'SEDIMENT', label: 'Sedimen' },
+  { value: 'UV_LAMP', label: 'Lampu UV' },
+]
+
+export const DELIVERY_WEATHER_OPTIONS = [
+  { value: 'Clear', label: 'Cerah' },
+  { value: 'Windy', label: 'Berangin' },
+  { value: 'Foggy', label: 'Mendung / Berkabut' },
+  { value: 'Rainy', label: 'Hujan' },
 ]
 
 export const SUBSCRIPTION_INTERVALS = [

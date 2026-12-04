@@ -10,33 +10,13 @@ import { respondToMessage } from '../ai/chat.js'
 import { loadKnowledgeBase } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
 import { prisma } from '../prisma.js'
+import { loadQrisBuffer } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
 import { resolveIntent } from './intent.js'
 import { isOrderReadyToCreate, parseOrderDraft } from './order-parser.js'
 import { buildRuleBasedReply } from './reply.js'
-
-function loadQrisBuffer() {
-  const candidatePaths = [
-    path.resolve(process.cwd(), 'storage/qris.png'),
-    path.resolve(process.cwd(), 'backend/storage/qris.png'),
-    path.resolve(process.cwd(), '../frontend/public/qris.png'),
-    path.resolve(process.cwd(), 'frontend/public/qris.png'),
-    path.resolve('storage/qris.png'),
-    path.resolve('backend/storage/qris.png'),
-  ]
-  for (const p of candidatePaths) {
-    if (fs.existsSync(p)) {
-      try {
-        return fs.readFileSync(p)
-      } catch (e) {
-        console.error('[wa] gagal membaca file QRIS:', p, e?.message)
-      }
-    }
-  }
-  return null
-}
 
 /**
  * Bot WhatsApp berbasis webhook Fonnte.

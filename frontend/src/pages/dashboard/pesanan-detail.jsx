@@ -405,6 +405,47 @@ export function PesananDetail() {
             </ol>
           </div>
 
+          {order.telegramMessages?.length ? (
+            <div className="border border-line bg-white">
+              <div className="flex items-center gap-2 border-b border-line px-5 py-4">
+                <MessageCircle className="size-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
+                <h2 className="font-display text-[15px] text-ink">
+                  Percakapan Telegram
+                </h2>
+              </div>
+              <ul className="space-y-2 px-5 py-4">
+                {order.telegramMessages.map((message) => (
+                  <li
+                    key={message.id}
+                    className={cn(
+                      'border p-3 text-[12.5px] leading-6',
+                      message.direction === 'IN'
+                        ? 'border-line bg-paper text-ink-soft'
+                        : 'border-brand-200 bg-accent-soft/60 text-accent-dark',
+                    )}
+                  >
+                    <p className="mb-1 font-mono text-[9.5px] text-muted">
+                      {message.direction === 'IN' ? 'Pelanggan' : 'Depot'} ·{' '}
+                      {formatDateTime(message.createdAt)}
+                    </p>
+                    <p className="whitespace-pre-wrap">{message.body || '(foto/lampiran)'}</p>
+                    {message.mediaStorageKey ? (
+                      <a
+                        href={mediaUrl(`${endpoints.telegramMessages}/${message.id}/media`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-accent underline underline-offset-4"
+                      >
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                        Lihat foto lampiran
+                      </a>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {order.messages?.length ? (
             <div className="border border-line bg-white">
               <div className="flex items-center gap-2 border-b border-line px-5 py-4">
@@ -532,6 +573,14 @@ export function PesananDetail() {
                 <div className="border-t border-line pt-3">
                   <p className="label-mono text-[9px] text-muted">Alamat</p>
                   <p className="mt-1.5 leading-6 text-ink-soft">{order.address}</p>
+                </div>
+              ) : null}
+              {order.estimatedDeliveryMinutes ? (
+                <div className="flex justify-between gap-4 border-t border-line pt-3">
+                  <span className="text-muted">Estimasi tiba (ML)</span>
+                  <span className="font-mono text-ink">
+                    ±{order.estimatedDeliveryMinutes} menit
+                  </span>
                 </div>
               ) : null}
             </div>

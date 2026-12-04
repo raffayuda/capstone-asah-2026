@@ -1,5 +1,6 @@
 import { env } from '../config/env.js'
 import { prisma } from './prisma.js'
+import { isTelegramEnabled, sendTelegramMessage } from './telegram/client.js'
 import { isWhatsappConfigured, sendWhatsappMessage } from './whatsapp/fonnte.js'
 
 /**
@@ -39,7 +40,9 @@ function buildMessage(order) {
 }
 
 export async function notifyOrderStatus(orderId) {
-  if (!env.ORDER_NOTIFY_WHATSAPP || !isWhatsappConfigured()) return false
+  const canWa = Boolean(env.ORDER_NOTIFY_WHATSAPP && isWhatsappConfigured())
+  const canTg = Boolean(env.ORDER_NOTIFY_TELEGRAM && isTelegramEnabled())
+  if (!canWa && !canTg) return false
 
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -49,12 +52,35 @@ export async function notifyOrderStatus(orderId) {
       customerPhone: true,
       status: true,
       cancelReason: true,
+      customer: { select: { telegramChatId: true } },
     },
   })
 
-  if (!order?.customerPhone) return false
+  if (!order) return false
 
   const message = buildMessage(order)
+  let notified = false
+
+  if (canTg && order.customer?.telegramChatId) {
+    try {
+      await sendTelegramMessage({ chatId: order.customer.telegramChatId, text: message })
+      await prisma.telegramMessage
+        .create({
+          data: {
+            direction: 'OUT',
+            chatId: order.customer.telegramChatId,
+            body: message,
+            orderId,
+          },
+        })
+        .catch(() => {})
+      notified = true
+    } catch (error) {
+      console.error('[order-notify] gagal mengirim Telegram:', error?.message)
+    }
+  }
+
+  if (!canWa || !order.customerPhone) return notified
 
   let timer
 
@@ -82,7 +108,7 @@ export async function notifyOrderStatus(orderId) {
     return true
   } catch (error) {
     console.error('[order-notify] gagal mengirim WhatsApp:', error?.message)
-    return false
+    return notified
   } finally {
     if (timer) clearTimeout(timer)
   }

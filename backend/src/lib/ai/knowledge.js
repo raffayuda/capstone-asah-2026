@@ -57,7 +57,7 @@ export function formatOpeningHours(openingHours) {
 }
 
 export async function loadKnowledgeBase() {
-  const [profile, products, faqs] = await Promise.all([
+  const [profile, products, faqs, latestWaterCheck] = await Promise.all([
     prisma.depotProfile.findUnique({ where: { id: 'depot' } }),
     prisma.product.findMany({
       where: { isActive: true },
@@ -69,9 +69,13 @@ export async function loadKnowledgeBase() {
       select: { question: true, answer: true },
       orderBy: { sortOrder: 'asc' },
     }),
+    prisma.waterQualityCheck.findFirst({
+      orderBy: { checkedAt: 'desc' },
+      select: { checkedAt: true, riskStatus: true, ph: true, tdsPpm: true },
+    }),
   ])
 
-  return { profile, products, faqs }
+  return { profile, products, faqs, latestWaterCheck }
 }
 
 function pickRelevantFaqs(message, faqs) {
@@ -95,7 +99,7 @@ function pickRelevantFaqs(message, faqs) {
 }
 
 export function buildKnowledgeContext({ label, message, knowledge }) {
-  const { profile, products, faqs } = knowledge
+  const { profile, products, faqs, latestWaterCheck } = knowledge
   const sections = []
   const sources = []
 
@@ -140,6 +144,29 @@ export function buildKnowledgeContext({ label, message, knowledge }) {
     const lines = relevantFaqs.map((faq) => `- T: ${faq.question}\n  J: ${faq.answer}`)
     sections.push(`FAQ DEPOT\n${lines.join('\n')}`)
     sources.push('FAQ depot')
+  }
+
+  // --- Pemeriksaan kualitas air terakhir ---
+  if (latestWaterCheck) {
+    const checkedDate = new Date(latestWaterCheck.checkedAt).toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
+    const metrics = [
+      latestWaterCheck.ph !== null && latestWaterCheck.ph !== undefined
+        ? `pH ${latestWaterCheck.ph}`
+        : null,
+      latestWaterCheck.tdsPpm !== null && latestWaterCheck.tdsPpm !== undefined
+        ? `TDS ${latestWaterCheck.tdsPpm} ppm`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(', ')
+    sections.push(
+      `PEMERIKSAAN KUALITAS AIR TERAKHIR\nTanggal: ${checkedDate}; Status: ${latestWaterCheck.riskStatus}${metrics ? `; Hasil ukur: ${metrics}` : ''}`,
+    )
+    sources.push('pemeriksaan kualitas air')
   }
 
   let text = sections.join('\n\n')

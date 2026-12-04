@@ -17,6 +17,7 @@ import { Tentang } from '@/pages/public/tentang'
 import { Dashboard } from '@/pages/dashboard/dashboard'
 import { FaqManagement } from '@/pages/dashboard/faq-management'
 import { InformasiDepot } from '@/pages/dashboard/informasi-depot'
+import { KualitasAir } from '@/pages/dashboard/kualitas-air'
 import { LayananManagement } from '@/pages/dashboard/layanan-management'
 import { Laporan } from '@/pages/dashboard/laporan'
 import { Pelanggan } from '@/pages/dashboard/pelanggan'
@@ -24,6 +25,7 @@ import { PengaturanAi } from '@/pages/dashboard/pengaturan-ai'
 import { Pengguna } from '@/pages/dashboard/pengguna'
 import { Pesanan } from '@/pages/dashboard/pesanan'
 import { PesananDetail } from '@/pages/dashboard/pesanan-detail'
+import { TelegramPage } from '@/pages/dashboard/telegram'
 import { TransaksiBaru } from '@/pages/dashboard/transaksi-baru'
 import { TransaksiDetail } from '@/pages/dashboard/transaksi-detail'
 import { TransaksiList } from '@/pages/dashboard/transaksi-list'
@@ -72,6 +74,7 @@ export default function App() {
               }
             />
             <Route path="layanan" element={<LayananManagement />} />
+            <Route path="kualitas-air" element={<KualitasAir />} />
             <Route path="informasi-depot" element={<InformasiDepot />} />
             <Route path="faq" element={<FaqManagement />} />
             <Route
@@ -83,6 +86,7 @@ export default function App() {
               }
             />
             <Route path="chatbot" element={<Assistant />} />
+            <Route path="telegram" element={<TelegramPage />} />
             <Route
               path="pengaturan-ai"
               element={

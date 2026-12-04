@@ -1,0 +1,579 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { env } from '../../config/env.js'
+import { classifyMessage } from '../ai/classifier.js'
+import { respondToMessage } from '../ai/chat.js'
+import { loadKnowledgeBase } from '../ai/knowledge.js'
+import { estimateDeliveryEta } from '../delivery-eta-service.js'
+import { ApiError } from '../errors.js'
+import { prisma } from '../prisma.js'
+import { loadQrisBuffer } from '../qris.js'
+import { resolveStorageDir } from '../storage-path.js'
+import { generateOrderNumber } from '../transactions-service.js'
+import { proofAbsolutePath } from '../upload.js'
+import { resolveIntent } from '../whatsapp/intent.js'
+import { isOrderReadyToCreate, parseOrderDraft } from '../whatsapp/order-parser.js'
+import { buildRuleBasedReply } from '../whatsapp/reply.js'
+import {
+  downloadTelegramFileBuffer,
+  getTelegramFile,
+  isTelegramEnabled,
+  sendTelegramMessage,
+  sendTelegramPhoto,
+} from './client.js'
+
+const mediaRoot = resolveStorageDir(env.TELEGRAM_MEDIA_DIR)
+const OPEN_ORDER_WINDOW_MS = 60 * 60 * 1000
+
+const FALLBACK_REPLY =
+  'Terima kasih, pesan Anda sudah kami terima. Petugas depot akan segera membalas.'
+
+const ATTACHMENT_REPLY =
+  'Terima kasih, foto Anda sudah kami terima dan akan diperiksa petugas depot.\n' +
+  'Jika ini bukti transfer pembayaran, pastikan Anda sudah membuat pesanan agar dapat langsung kami cocokkan. 🙏'
+
+function normalizePhone(value) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  if (digits.startsWith('62')) return digits
+  if (digits.startsWith('8')) return `62${digits}`
+  return digits
+}
+
+function extractPhoneFromText(text) {
+  const match = String(text ?? '').match(/(?:\+?62|0)8\d{7,12}/)
+  if (!match) return ''
+  return normalizePhone(match[0])
+}
+
+export function telegramMediaPath(storageKey) {
+  const resolved = path.resolve(mediaRoot, storageKey)
+  if (!resolved.startsWith(mediaRoot)) {
+    throw ApiError.badRequest('Lokasi berkas tidak valid.')
+  }
+  return resolved
+}
+
+async function loadHistory(chatId, limit) {
+  if (!limit) return []
+  const rows = await prisma.telegramMessage.findMany({
+    where: { chatId, body: { not: null } },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+    select: { direction: true, body: true },
+  })
+  return rows.reverse().map((row) => ({
+    role: row.direction === 'IN' ? 'user' : 'assistant',
+    content: row.body,
+  }))
+}
+
+async function findCustomerByTelegram({ chatId, phone, contactName, username }) {
+  const byTelegram = await prisma.customer.findUnique({
+    where: { telegramChatId: chatId },
+  })
+
+  if (phone) {
+    const normalized = normalizePhone(phone)
+    if (normalized.length >= 9) {
+      if (byTelegram && byTelegram.phone === normalized) {
+        return prisma.customer.update({
+          where: { id: byTelegram.id },
+          data: {
+            ...(contactName && !byTelegram.name ? { name: contactName } : {}),
+            ...(username ? { telegramUsername: username } : {}),
+          },
+        })
+      }
+
+      const byPhone = await prisma.customer.findUnique({ where: { phone: normalized } })
+      if (byPhone) {
+        if (byTelegram && byTelegram.id !== byPhone.id) {
+          await prisma.customer
+            .update({ where: { id: byTelegram.id }, data: { telegramChatId: null } })
+            .catch(() => {})
+        }
+        return prisma.customer.update({
+          where: { id: byPhone.id },
+          data: {
+            telegramChatId: chatId,
+            ...(username ? { telegramUsername: username } : {}),
+            ...(contactName && !byPhone.name ? { name: contactName } : {}),
+          },
+        })
+      }
+
+      return prisma.customer.create({
+        data: {
+          phone: normalized,
+          name: contactName || null,
+          telegramChatId: chatId,
+          telegramUsername: username || null,
+        },
+      })
+    }
+  }
+
+  return byTelegram
+}
+
+async function findOpenTelegramOrder(customer) {
+  if (!customer) return null
+  return prisma.order.findFirst({
+    where: {
+      customerId: customer.id,
+      status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
+      createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+    include: { items: true },
+  })
+}
+
+async function findActiveOrderForProof(customer) {
+  if (!customer) return null
+  return prisma.order.findFirst({
+    where: {
+      customerId: customer.id,
+      status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
+      paymentStatus: { in: ['BELUM_BAYAR', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PEMBAYARAN'] },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+}
+
+async function attachTelegramProof({ orderId, fileName, mimeType, buffer }) {
+  const destPath = proofAbsolutePath(fileName)
+  fs.writeFileSync(destPath, buffer)
+
+  await prisma.$transaction(async (tx) => {
+    await tx.orderPaymentProof.upsert({
+      where: { orderId },
+      update: {
+        storageKey: fileName,
+        originalFileName: `tg-${fileName}`,
+        mimeType,
+        fileSize: buffer.length,
+        uploadedAt: new Date(),
+        verificationStatus: 'UNVERIFIED',
+        verifiedAt: null,
+        verifiedById: null,
+        note: 'Bukti transfer dikirim via Telegram',
+      },
+      create: {
+        orderId,
+        storageKey: fileName,
+        originalFileName: `tg-${fileName}`,
+        mimeType,
+        fileSize: buffer.length,
+        note: 'Bukti transfer dikirim via Telegram',
+      },
+    })
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: {
+        paymentStatus: 'MENUNGGU_VERIFIKASI',
+        paymentMethod: 'NON_TUNAI',
+      },
+    })
+
+    await tx.orderEvent.create({
+      data: {
+        orderId,
+        status: 'BUKTI_DIUPLOAD',
+        note: 'Bukti transfer diunggah pelanggan via Telegram',
+        actorType: 'CUSTOMER',
+      },
+    })
+  })
+}
+
+async function downloadInboundMedia(message) {
+  const photos = Array.isArray(message?.photo) ? message.photo : []
+  const bestPhoto = photos.length > 0 ? photos[photos.length - 1] : null
+  const doc =
+    !bestPhoto && message?.document?.mime_type?.startsWith('image/')
+      ? message.document
+      : null
+
+  const fileId = bestPhoto?.file_id || doc?.file_id
+  if (!fileId) return null
+
+  try {
+    const fileInfo = await getTelegramFile(fileId)
+    if (!fileInfo?.file_path) return null
+    const { buffer, mimeType } = await downloadTelegramFileBuffer(fileInfo.file_path)
+    if (buffer.length === 0 || buffer.length > env.TELEGRAM_MEDIA_MAX_BYTES) return null
+
+    const extMatch = path.extname(fileInfo.file_path).toLowerCase()
+    const ext = ['.jpg', '.jpeg', '.png', '.webp'].includes(extMatch) ? extMatch : '.jpg'
+    const fileName = `${crypto.randomUUID()}${ext}`
+    fs.writeFileSync(path.join(mediaRoot, fileName), buffer)
+
+    return {
+      fileId,
+      fileName,
+      mimeType: mimeType.startsWith('image/') ? mimeType : 'image/jpeg',
+      buffer,
+    }
+  } catch (error) {
+    console.error('[telegram] gagal mengunduh foto:', error?.message)
+    return null
+  }
+}
+
+async function processOrUpdateTelegramOrder({ customer, message, contactName, products, draft }) {
+  const existing = await findOpenTelegramOrder(customer)
+  if (existing) {
+    const updates = {}
+    if (draft.customerName && existing.customerName !== draft.customerName) {
+      updates.customerName = draft.customerName
+    }
+    if (draft.fulfillmentType && existing.fulfillmentType !== draft.fulfillmentType) {
+      updates.fulfillmentType = draft.fulfillmentType
+    }
+    if (draft.address && existing.address !== draft.address) {
+      updates.address = draft.address
+      updates.fulfillmentType = 'DELIVERY'
+    }
+    if (draft.paymentMethod && existing.paymentMethod !== draft.paymentMethod) {
+      updates.paymentMethod = draft.paymentMethod
+    }
+
+    if ((existing.items || []).length === 0 && draft.items.length > 0) {
+      const newItems = draft.items.map((item) => ({
+        orderId: existing.id,
+        productId: item.productId,
+        productNameSnapshot: item.productName,
+        unitPriceSnapshot: item.unitPrice,
+        quantity: item.quantity,
+        subtotal: item.unitPrice * item.quantity,
+      }))
+      await prisma.orderItem.createMany({ data: newItems })
+      updates.totalAmount = newItems.reduce((sum, i) => sum + (i.subtotal ?? 0), 0)
+    }
+
+    if (Object.keys(updates).length > 0) {
+      const updated = await prisma.order.update({
+        where: { id: existing.id },
+        data: updates,
+        include: { items: true },
+      })
+      return { order: updated, created: false }
+    }
+    return { order: existing, created: false }
+  }
+
+  if (!isOrderReadyToCreate(draft, contactName)) {
+    return { order: null, created: false }
+  }
+
+  const orderNumber = await generateOrderNumber()
+  const items = draft.items.map((item) => ({
+    productId: item.productId,
+    productNameSnapshot: item.productName,
+    unitPriceSnapshot: item.unitPrice,
+    quantity: item.quantity,
+    subtotal: item.unitPrice * item.quantity,
+  }))
+  const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0)
+  const fulfillmentType = draft.fulfillmentType || (draft.address ? 'DELIVERY' : 'PICKUP')
+  const deliveryFee = fulfillmentType === 'DELIVERY' ? env.ORDER_DELIVERY_FEE : 0
+  const totalAmount = items.length ? subtotal + deliveryFee : null
+  const totalQty = items.reduce((sum, item) => sum + item.quantity, 0) || 1
+
+  let estimatedDeliveryMinutes = null
+  if (fulfillmentType === 'DELIVERY') {
+    const eta = await estimateDeliveryEta({ quantity: totalQty }).catch(() => null)
+    estimatedDeliveryMinutes = eta?.estimatedMinutes ?? null
+  }
+
+  const resolvedName = draft.customerName || customer.name || contactName || null
+
+  const order = await prisma.order.create({
+    data: {
+      orderNumber,
+      source: 'TELEGRAM',
+      status: 'BARU',
+      fulfillmentType,
+      customerId: customer.id,
+      customerName: resolvedName,
+      customerPhone: customer.phone,
+      address: fulfillmentType === 'DELIVERY' ? draft.address : null,
+      notes: draft.notes || message.slice(0, 300),
+      paymentMethod: draft.paymentMethod,
+      subtotal: items.length ? subtotal : null,
+      deliveryFee,
+      totalAmount,
+      estimatedDeliveryMinutes,
+      items: items.length ? { create: items } : undefined,
+      events: {
+        create: {
+          status: 'BARU',
+          note: 'Pesanan dibuat otomatis dari Telegram',
+          actorType: 'SYSTEM',
+        },
+      },
+    },
+    include: { items: true },
+  })
+
+  return { order, created: true }
+}
+
+export async function handleTelegramUpdate(update) {
+  const message = update?.message
+  if (!message || message?.from?.is_bot) return
+
+  const chatId = String(message?.chat?.id ?? '').trim()
+  if (!chatId) return
+
+  const dedupeKey =
+    update?.update_id !== undefined
+      ? `tg-upd-${update.update_id}`
+      : message?.message_id !== undefined
+        ? `tg-msg-${chatId}-${message.message_id}`
+        : null
+
+  if (dedupeKey) {
+    const existing = await prisma.telegramMessage.findUnique({
+      where: { dedupeKey },
+      select: { id: true },
+    })
+    if (existing) return
+  }
+
+  const from = message.from ?? {}
+  const contactName =
+    [from.first_name, from.last_name].filter(Boolean).join(' ').trim() ||
+    message.chat?.title ||
+    null
+  const username = from.username ? String(from.username) : null
+  const body = String(message.text ?? message.caption ?? '').trim() || null
+  const sharedPhone = message.contact?.phone_number || extractPhoneFromText(body)
+
+  const customer = await findCustomerByTelegram({
+    chatId,
+    phone: sharedPhone,
+    contactName,
+    username,
+  })
+
+  const attachment = await downloadInboundMedia(message)
+  const history = await loadHistory(chatId, env.WA_HISTORY_LIMIT)
+
+  const classification = body
+    ? await classifyMessage(body)
+    : { available: false, reason: 'Pesan tanpa teks.' }
+  let intent = resolveIntent(body ?? '', classification)
+
+  const inbound = await prisma.telegramMessage
+    .create({
+      data: {
+        direction: 'IN',
+        chatId,
+        username,
+        contactName,
+        body,
+        messageId: message.message_id !== undefined ? String(message.message_id) : null,
+        dedupeKey,
+        mediaFileId: attachment?.fileId ?? null,
+        mediaStorageKey: attachment?.fileName ?? null,
+        mediaMimeType: attachment?.mimeType ?? null,
+        mediaSize: attachment?.buffer?.length ?? null,
+        classificationLabel: classification.available ? classification.label : `rules:${intent}`,
+        classificationConfidence: classification.available ? classification.confidence : null,
+      },
+    })
+    .catch((error) => {
+      if (error?.code === 'P2002') return null
+      throw error
+    })
+
+  if (!inbound) return
+
+  // 1) Deteksi bukti pembayaran foto dari pelanggan Telegram
+  if (attachment) {
+    const proofOrder = await findActiveOrderForProof(customer)
+    if (proofOrder) {
+      await attachTelegramProof({
+        orderId: proofOrder.id,
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        buffer: attachment.buffer,
+      })
+      await prisma.telegramMessage.update({
+        where: { id: inbound.id },
+        data: { orderId: proofOrder.id },
+      })
+
+      if (isTelegramEnabled()) {
+        const reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk antrean verifikasi petugas depot. 🙏`
+        await sendTelegramMessage({ chatId, text: reply }).catch(() => {})
+        await prisma.telegramMessage.create({
+          data: {
+            direction: 'OUT',
+            chatId,
+            username,
+            contactName,
+            body: reply,
+            orderId: proofOrder.id,
+            classificationLabel: 'BOT',
+          },
+        })
+      }
+      return
+    }
+  }
+
+  // 2) Ekstraksi pesanan jika sudah punya nomor HP
+  let order = null
+  let needsPhoneForOrder = false
+
+  if (env.TELEGRAM_AUTO_ORDER && body && body !== '/start') {
+    const products = await prisma.product.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, price: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const draft = parseOrderDraft({ message: body, products })
+    const existing = await findOpenTelegramOrder(customer)
+    const hasIntentOrder =
+      draft.items.length > 0 ||
+      intent === 'pemesanan' ||
+      Boolean(existing && (draft.customerName || draft.address || draft.paymentMethod))
+
+    if (hasIntentOrder) {
+      intent = 'pemesanan'
+      if (!customer?.phone) {
+        needsPhoneForOrder = true
+      } else {
+        const result = await processOrUpdateTelegramOrder({
+          customer,
+          message: body,
+          contactName,
+          products,
+          draft,
+        })
+        order = result.order
+        if (order?.id) {
+          await prisma.telegramMessage.update({
+            where: { id: inbound.id },
+            data: { orderId: order.id, classificationLabel: 'pemesanan' },
+          })
+        }
+      }
+    }
+  }
+
+  if (!isTelegramEnabled()) return
+
+  let reply
+  let replyMarkup
+
+  if (message.contact) {
+    reply = `Terima kasih! Nomor HP Anda (${customer?.phone}) sudah terhubung. Sekarang Anda bisa langsung memesan galon atau mengirim foto bukti transfer di chat ini.`
+    replyMarkup = { remove_keyboard: true }
+  } else if (body === '/start') {
+    reply =
+      'Halo! Selamat datang di Bot Resmi Depot Air Minum Tirta Mandiri.\n' +
+      'Anda bisa tanya harga, jam buka, cek kualitas air terakhir, memesan galon isi ulang, menerima QRIS, dan mengirim foto bukti transfer langsung di sini.'
+  } else if (needsPhoneForOrder) {
+    reply =
+      'Baik, pesanan Anda siap kami catat! Sebelum melanjutkan, silakan bagikan nomor HP/WhatsApp Anda dengan menekan tombol di bawah atau mengetik nomor HP (contoh: 081234567890) agar pesanan bisa dilacak.'
+    replyMarkup = {
+      keyboard: [[{ text: '📱 Bagikan Nomor HP / WhatsApp', request_contact: true }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    }
+  } else if (!body) {
+    reply = ATTACHMENT_REPLY
+  } else if (env.TELEGRAM_REPLY_MODE === 'ai') {
+    try {
+      const result = await respondToMessage({ text: body, history, classification })
+      reply = result.reply
+    } catch {
+      const knowledge = await loadKnowledgeBase()
+      reply = buildRuleBasedReply({
+        intent,
+        profile: knowledge.profile,
+        products: knowledge.products,
+        order,
+      })
+    }
+  } else {
+    const knowledge = await loadKnowledgeBase()
+    reply = buildRuleBasedReply({
+      intent,
+      profile: knowledge.profile,
+      products: knowledge.products,
+      order,
+    })
+  }
+
+  if (order?.orderNumber) {
+    const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+    const trackingUrl = order.accessToken
+      ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}`
+      : null
+    let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`
+    if (order.estimatedDeliveryMinutes) {
+      footer += `\nPerkiraan waktu pengantaran: ±${order.estimatedDeliveryMinutes} menit.`
+    }
+    if (order.paymentMethod === 'NON_TUNAI') {
+      footer += `\n📌 QRIS (A/N: RAFFA NAGOK) terlampir di atas. Setelah transfer, kirim langsung foto bukti transfer ke chat ini.`
+    }
+    if (trackingUrl) {
+      footer += `\nLacak status: ${trackingUrl}`
+    }
+    reply = `${reply}${footer}`
+  }
+
+  const isQrisAsked = /\b(qris|barcode|transfer|tf|non\s?tunai|rekening|dana|gopay|ovo)\b/i.test(
+    body ?? '',
+  )
+  const shouldAttachQris = isQrisAsked || order?.paymentMethod === 'NON_TUNAI'
+  const qrisBuffer = shouldAttachQris ? loadQrisBuffer() : null
+
+  try {
+    if (qrisBuffer) {
+      if (reply.length <= 1024) {
+        await sendTelegramPhoto({
+          chatId,
+          photoBuffer: qrisBuffer,
+          fileName: 'qris.png',
+          caption: reply,
+          replyMarkup,
+        })
+      } else {
+        await sendTelegramPhoto({
+          chatId,
+          photoBuffer: qrisBuffer,
+          fileName: 'qris.png',
+          caption: 'Barcode QRIS Depot Air Minum Tirta Mandiri (A/N: RAFFA NAGOK)',
+        })
+        await sendTelegramMessage({ chatId, text: reply, replyMarkup })
+      }
+    } else {
+      await sendTelegramMessage({ chatId, text: reply, replyMarkup })
+    }
+
+    await prisma.telegramMessage.create({
+      data: {
+        direction: 'OUT',
+        chatId,
+        username,
+        contactName,
+        body: reply,
+        orderId: order?.id ?? null,
+        classificationLabel: 'BOT',
+      },
+    })
+  } catch (error) {
+    console.error('[telegram] gagal mengirim balasan:', error?.message)
+  }
+}

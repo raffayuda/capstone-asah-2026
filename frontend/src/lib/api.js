@@ -168,6 +168,7 @@ export const endpoints = {
   publicFaqs: '/public/faqs',
   publicOrderConfig: '/public/order-config',
   publicOrders: '/public/orders',
+  publicDeliveryEta: '/public/delivery-eta',
 
   orders: '/orders',
   ordersSummary: '/orders/summary',
@@ -196,6 +197,15 @@ export const endpoints = {
   whatsappOrders: '/whatsapp/orders',
   whatsappMessages: '/whatsapp/messages',
   whatsappSend: '/whatsapp/send',
+
+  telegramStatus: '/telegram/status',
+  telegramMessages: '/telegram/messages',
+  telegramSend: '/telegram/send',
+  telegramSetWebhook: '/telegram/set-webhook',
+
+  waterQualityOverview: '/water-quality/overview',
+  waterQualityChecks: '/water-quality/checks',
+  waterQualityFilters: '/water-quality/filters',
 
   publicAiStatus: '/public/ai/status',
   publicAiChat: '/public/ai/chat',

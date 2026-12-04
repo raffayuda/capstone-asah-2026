@@ -28,6 +28,11 @@ const schema = z.object({
   AI_SERVICE_URL: z.string().optional(),
   CLASSIFIER_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
 
+  // Layanan ML Depot (ETA pengantaran & prediksi kualitas air).
+  ML_SERVICE_URL: z.string().optional(),
+  ML_TIMEOUT_MS: z.coerce.number().int().positive().default(6000),
+  WATER_MEDIA_DIR: z.string().default('./storage/water-checks'),
+
   // Penyedia model generatif: OpenRouter (fleksibel ganti model).
   // OPENROUTER_MODEL dapat diisi ID model apa pun dari OpenRouter (copas dari
   // halaman model), atau ditimpa lewat pengaturan owner di dashboard.
@@ -108,6 +113,27 @@ const schema = z.object({
     .transform((value) => value === 'true'),
   WA_MEDIA_DIR: z.string().default('./storage/whatsapp'),
   WA_MEDIA_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
+
+  // --- Telegram Bot ---
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_API_URL: z.string().url().default('https://api.telegram.org'),
+  TELEGRAM_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  TELEGRAM_BOT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
+  TELEGRAM_REPLY_MODE: z.enum(['rules', 'ai']).default('rules'),
+  TELEGRAM_AUTO_ORDER: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  TELEGRAM_MEDIA_DIR: z.string().default('./storage/telegram'),
+  TELEGRAM_MEDIA_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
+  ORDER_NOTIFY_TELEGRAM: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
 })
 
 const parsed = schema.safeParse(process.env)

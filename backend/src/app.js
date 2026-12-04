@@ -13,8 +13,10 @@ import ordersRoutes from './modules/orders.routes.js'
 import productsRoutes from './modules/products.routes.js'
 import publicRoutes from './modules/public.routes.js'
 import reportsRoutes from './modules/reports.routes.js'
+import telegramRoutes from './modules/telegram.routes.js'
 import transactionsRoutes from './modules/transactions.routes.js'
 import usersRoutes from './modules/users.routes.js'
+import waterQualityRoutes from './modules/water-quality.routes.js'
 import whatsappRoutes from './modules/whatsapp.routes.js'
 
 export function createApp() {
@@ -55,6 +57,8 @@ export function createApp() {
   app.use('/api/public', publicRoutes)
   app.use('/api', aiRoutes)
   app.use('/api', whatsappRoutes)
+  app.use('/api', telegramRoutes)
+  app.use('/api', waterQualityRoutes)
   app.use('/api', ordersRoutes)
   app.use('/api', productsRoutes)
   app.use('/api', transactionsRoutes)

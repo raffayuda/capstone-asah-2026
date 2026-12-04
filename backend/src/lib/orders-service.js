@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { env } from '../config/env.js'
+import { estimateDeliveryEta } from './delivery-eta-service.js'
 import { jakartaDateKey } from './datetime.js'
 import { ApiError } from './errors.js'
 import {
@@ -69,6 +70,19 @@ export const orderDetailInclude = {
     },
   },
   messages: {
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+    select: {
+      id: true,
+      direction: true,
+      body: true,
+      createdAt: true,
+      mediaStorageKey: true,
+      classificationLabel: true,
+      classificationConfidence: true,
+    },
+  },
+  telegramMessages: {
     orderBy: { createdAt: 'asc' },
     take: 100,
     select: {
@@ -192,6 +206,8 @@ export async function createOrder(input) {
     fulfillmentType = FULFILLMENT_TYPE.PICKUP,
     scheduledAt,
     paymentMethod = 'TUNAI',
+    deliveryDistanceKm = null,
+    deliveryWeather = 'Clear',
     createdById = null,
   } = input
 
@@ -227,6 +243,22 @@ export async function createOrder(input) {
   const schedule = parseScheduledAt(scheduledAt)
   const name = cleanText(customerName, 120)
   const orderNumber = await generateOrderNumber(jakartaDateKey())
+  const totalQty = preparedItems.reduce((sum, item) => sum + item.quantity, 0) || 1
+  const safeDistance =
+    deliveryDistanceKm !== null && deliveryDistanceKm !== undefined && Number.isFinite(Number(deliveryDistanceKm))
+      ? Number(deliveryDistanceKm)
+      : null
+
+  let estimatedDeliveryMinutes = null
+  if (fulfillmentType === FULFILLMENT_TYPE.DELIVERY) {
+    const eta = await estimateDeliveryEta({
+      distanceKm: safeDistance ?? 3,
+      weather: deliveryWeather || 'Clear',
+      quantity: totalQty,
+      scheduledAt: schedule,
+    }).catch(() => null)
+    estimatedDeliveryMinutes = eta?.estimatedMinutes ?? null
+  }
 
   return prisma.$transaction(async (tx) => {
     const customer = await upsertCustomer(tx, {
@@ -252,6 +284,8 @@ export async function createOrder(input) {
         subtotal,
         deliveryFee,
         totalAmount,
+        estimatedDeliveryMinutes,
+        deliveryDistanceKm: fulfillmentType === FULFILLMENT_TYPE.DELIVERY ? safeDistance : null,
         createdById,
         items: { create: preparedItems },
         events: {

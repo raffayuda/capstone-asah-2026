@@ -35,7 +35,7 @@ const listSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(10),
   status: z.enum(ORDER_STATUS_VALUES).optional(),
-  source: z.enum(['WEB', 'WHATSAPP', 'MANUAL', 'LANGGANAN']).optional(),
+  source: z.enum(['WEB', 'WHATSAPP', 'TELEGRAM', 'MANUAL', 'LANGGANAN']).optional(),
   search: z.string().max(64).optional(),
   date: z
     .string()

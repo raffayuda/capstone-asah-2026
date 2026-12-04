@@ -28,6 +28,7 @@ model User {
   createdOrders Order[]              @relation("CreatedOrders")
   confirmedOrders Order[]            @relation("ConfirmedOrders")
   verifiedOrderProofs OrderPaymentProof[] @relation("VerifiedOrderProofs")
+  waterQualityChecks WaterQualityCheck[] @relation("WaterQualityChecks")
 }
 
 model Session {
@@ -232,6 +233,8 @@ model Order {
   subtotal      Int?
   deliveryFee   Int      @default(0)
   totalAmount   Int?
+  estimatedDeliveryMinutes Int?
+  deliveryDistanceKm       Float?
   paidAt        DateTime?
   confirmedAt   DateTime?
   completedAt   DateTime?
@@ -250,6 +253,7 @@ model Order {
   convertedTransaction Transaction?         @relation(fields: [convertedTransactionId], references: [id], onDelete: SetNull)
   items                OrderItem[]
   messages             WhatsappMessage[]
+  telegramMessages     TelegramMessage[]
   events               OrderEvent[]
   proof                OrderPaymentProof?
   payments             PaymentIntent[]
@@ -291,13 +295,15 @@ model PaymentIntent {
 /// Satu pelanggan unik per nomor telepon. Dibuat otomatis saat pesanan pertama
 /// masuk, supaya riwayat, pesan ulang, dan langganan punya satu identitas.
 model Customer {
-  id        String   @id @default(cuid())
-  name      String?
-  phone     String   @unique
-  address   String?
-  notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               String   @id @default(cuid())
+  name             String?
+  phone            String   @unique
+  telegramChatId   String?  @unique
+  telegramUsername String?
+  address          String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   orders        Order[]
   subscriptions Subscription[]
@@ -406,4 +412,75 @@ model WhatsappMessage {
   @@index([sender])
   @@index([createdAt])
   @@index([direction])
+}
+
+/// Riwayat pesan Telegram masuk dan keluar.
+model TelegramMessage {
+  id                       String   @id @default(cuid())
+  direction                String
+  chatId                   String
+  username                 String?
+  contactName              String?
+  body                     String?
+  messageId                String?
+  dedupeKey                String?  @unique
+  mediaFileId              String?
+  mediaStorageKey          String?
+  mediaMimeType            String?
+  mediaSize                Int?
+  classificationLabel      String?
+  classificationConfidence Float?
+  orderId                  String?
+  createdAt                DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([chatId])
+  @@index([createdAt])
+  @@index([direction])
+}
+
+/// Unit filter/peralatan pengolahan air di depot.
+model WaterFilter {
+  id             String    @id @default(cuid())
+  name           String
+  filterType     String    @default("RO_MEMBRANE")
+  capacityLiters Int       @default(10000)
+  lastBackwashAt DateTime?
+  lastReplacedAt DateTime  @default(now())
+  isActive       Boolean   @default(true)
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  checks WaterQualityCheck[]
+}
+
+/// Log pemeriksaan kualitas air (pH, TDS, foto sampel/filter, hasil ML).
+model WaterQualityCheck {
+  id                 String   @id @default(cuid())
+  filterId           String?
+  ph                 Float?
+  tdsPpm             Float?
+  turbidityNtu       Float?
+  photoStorageKey    String?
+  photoMimeType      String?
+  visualLabel        String?
+  visualConfidence   Float?
+  visualNotes        String?
+  tabularProbability Float?
+  riskStatus         String   @default("AMAN")
+  reasons            Json?
+  recommendedAction  String?
+  filterLitersUsed   Int?
+  notes              String?
+  checkedById        String?
+  checkedAt          DateTime @default(now())
+
+  filter    WaterFilter? @relation(fields: [filterId], references: [id], onDelete: SetNull)
+  checkedBy User?        @relation("WaterQualityChecks", fields: [checkedById], references: [id], onDelete: SetNull)
+
+  @@index([checkedAt])
+  @@index([riskStatus])
+  @@index([filterId])
 }
