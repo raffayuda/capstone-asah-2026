@@ -141,6 +141,11 @@ router.post(
     const result = await respondToMessage({
       text: req.body.message,
       history: req.body.history,
+      context: {
+        channel: 'DASHBOARD',
+        isStaff: true,
+        allowOrderCreation: false,
+      },
     })
 
     res.json({ data: result })

@@ -649,8 +649,28 @@ export async function handleInboundMessage(payload) {
     reply = ATTACHMENT_REPLY
   } else if (env.WA_REPLY_MODE === 'ai') {
     try {
-      const result = await respondToMessage({ text: body, history, classification })
+      const result = await respondToMessage({
+        text: body,
+        history,
+        classification,
+        context: {
+          channel: 'WHATSAPP',
+          senderPhone: sender,
+          contactName,
+          existingOrder: order,
+          allowOrderCreation: true,
+        },
+      })
       reply = result.reply
+      if (!order && result.createdOrder) {
+        order = result.createdOrder
+        await prisma.whatsappMessage
+          .update({
+            where: { id: inbound.id },
+            data: { orderId: order.id, classificationLabel: 'pemesanan' },
+          })
+          .catch(() => {})
+      }
     } catch (error) {
       console.error('[wa] gagal menyusun balasan AI, beralih ke balasan aturan depot:', error?.message)
       try {

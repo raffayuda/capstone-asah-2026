@@ -494,8 +494,29 @@ export async function handleTelegramUpdate(update) {
     reply = ATTACHMENT_REPLY
   } else if (env.TELEGRAM_REPLY_MODE === 'ai') {
     try {
-      const result = await respondToMessage({ text: body, history, classification })
+      const result = await respondToMessage({
+        text: body,
+        history,
+        classification,
+        context: {
+          channel: 'TELEGRAM',
+          senderPhone: customer?.phone ?? null,
+          chatId,
+          contactName,
+          existingOrder: order,
+          allowOrderCreation: Boolean(customer?.phone),
+        },
+      })
       reply = result.reply
+      if (!order && result.createdOrder) {
+        order = result.createdOrder
+        await prisma.telegramMessage
+          .update({
+            where: { id: inbound.id },
+            data: { orderId: order.id, classificationLabel: 'pemesanan' },
+          })
+          .catch(() => {})
+      }
     } catch {
       const knowledge = await loadKnowledgeBase()
       reply = buildRuleBasedReply({

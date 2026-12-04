@@ -115,7 +115,29 @@ export async function listModels() {
   }
 }
 
-export async function chatCompletion({ model, messages, temperature, maxTokens }) {
+function cleanResponseText(rawText) {
+  let content = String(rawText ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  if (/^Here'?s a thinking process:/i.test(content)) {
+    const parts = content.split(/(?:final answer|draft response|jawaban akhir|response:)/i)
+    if (parts.length > 1) {
+      content = parts[parts.length - 1]
+        .replace(/^[:\s"'-]+/i, '')
+        .replace(/["'\s-]+$/i, '')
+        .trim()
+    }
+  }
+  return content || String(rawText ?? '').trim()
+}
+
+export async function chatCompletion({
+  model,
+  messages,
+  temperature,
+  maxTokens,
+  tools = null,
+  onToolCall = null,
+  maxSteps = 4,
+}) {
   if (!isAiEnabled()) {
     throw new ApiError(
       503,
@@ -127,56 +149,30 @@ export async function chatCompletion({ model, messages, temperature, maxTokens }
   const primaryModel = model || env.OPENROUTER_MODEL || 'openrouter/free'
   const fallbackModel = 'openrouter/free'
 
-  async function executeCall(targetModel) {
+  async function requestUpstream({ targetModel, conversation, activeTools }) {
     try {
+      const body = {
+        model: targetModel,
+        messages: conversation,
+        temperature: temperature ?? 0.3,
+        max_tokens: Math.max(Number(maxTokens) || 1000, 1000),
+        include_reasoning: false,
+      }
+      if (Array.isArray(activeTools) && activeTools.length > 0) {
+        body.tools = activeTools
+        body.tool_choice = 'auto'
+      }
+
       const response = await axios.post(
         `${env.OPENROUTER_BASE_URL.replace(/\/$/, '')}/chat/completions`,
-        {
-          model: targetModel,
-          messages,
-          temperature: temperature ?? 0.3,
-          max_tokens: Math.max(Number(maxTokens) || 1000, 1000),
-          include_reasoning: false,
-        },
+        body,
         {
           headers: authHeaders(),
           timeout: env.OPENROUTER_TIMEOUT_MS,
         },
       )
 
-      const payload = response.data
-      const choice = payload?.choices?.[0]
-
-      let rawText = choice?.message?.content || choice?.message?.reasoning
-      if (!rawText || typeof rawText !== 'string') {
-        throw new ApiError(
-          502,
-          'AI_EMPTY_RESPONSE',
-          'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
-        )
-      }
-
-      let content = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
-      if (/^Here'?s a thinking process:/i.test(content)) {
-        const parts = content.split(/(?:final answer|draft response|jawaban akhir|response:)/i)
-        if (parts.length > 1) {
-          content = parts[parts.length - 1].replace(/^[:\s"'\-]+/i, '').replace(/["'\s\-]+$/i, '').trim()
-        }
-      }
-      content = content || rawText.trim()
-
-      return {
-        content,
-        model: payload?.model ?? targetModel,
-        finishReason: choice?.finish_reason ?? null,
-        usage: payload?.usage
-          ? {
-              promptTokens: payload.usage.prompt_tokens ?? null,
-              completionTokens: payload.usage.completion_tokens ?? null,
-              totalTokens: payload.usage.total_tokens ?? null,
-            }
-          : null,
-      }
+      return response.data
     } catch (error) {
       if (error instanceof ApiError) throw error
       if (error?.response) throw mapUpstreamError(error.response.status, error.response.data)
@@ -188,7 +184,117 @@ export async function chatCompletion({ model, messages, temperature, maxTokens }
           'Model generatif tidak merespons tepat waktu. Coba lagi atau ganti model yang lebih cepat.',
         )
       }
-      throw new ApiError(502, 'AI_UNREACHABLE', `Tidak dapat menghubungi OpenRouter: ${error?.message || ''}`)
+      throw new ApiError(
+        502,
+        'AI_UNREACHABLE',
+        `Tidak dapat menghubungi OpenRouter: ${error?.message || ''}`,
+      )
+    }
+  }
+
+  async function executeCall(targetModel) {
+    const conversation = [...messages]
+    const executedTools = []
+    let useTools = Array.isArray(tools) && tools.length > 0 && typeof onToolCall === 'function'
+    let lastPayload = null
+
+    for (let step = 0; step < maxSteps; step += 1) {
+      const isFinalBudgetStep = step === maxSteps - 1
+      let payload
+
+      try {
+        payload = await requestUpstream({
+          targetModel,
+          conversation,
+          activeTools: useTools && !isFinalBudgetStep ? tools : null,
+        })
+      } catch (error) {
+        // Jika provider/model gratis menolak parameter `tools` (400/404/502),
+        // fallback mulus ke pemanggilan tanpa tools agar chatbot tetap menjawab.
+        if (useTools && error instanceof ApiError && [400, 404, 502].includes(error.status)) {
+          useTools = false
+          payload = await requestUpstream({
+            targetModel,
+            conversation,
+            activeTools: null,
+          })
+        } else {
+          throw error
+        }
+      }
+
+      lastPayload = payload
+      const choice = payload?.choices?.[0]
+      const assistantMessage = choice?.message
+      const toolCalls = Array.isArray(assistantMessage?.tool_calls)
+        ? assistantMessage.tool_calls
+        : []
+
+      if (useTools && toolCalls.length > 0 && !isFinalBudgetStep) {
+        conversation.push({
+          role: 'assistant',
+          content: assistantMessage.content ?? null,
+          tool_calls: toolCalls,
+        })
+
+        for (const tc of toolCalls) {
+          const fnName = tc?.function?.name
+          const fnArgs = tc?.function?.arguments
+          const toolResult = await onToolCall(fnName, fnArgs)
+          executedTools.push({
+            name: fnName,
+            ok: toolResult?.ok !== false,
+          })
+          conversation.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            content: JSON.stringify(toolResult),
+          })
+        }
+        continue
+      }
+
+      const rawText = assistantMessage?.content || assistantMessage?.reasoning
+      if (!rawText || typeof rawText !== 'string') {
+        throw new ApiError(
+          502,
+          'AI_EMPTY_RESPONSE',
+          'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
+        )
+      }
+
+      return {
+        content: cleanResponseText(rawText),
+        model: payload?.model ?? targetModel,
+        finishReason: choice?.finish_reason ?? null,
+        toolCalls: executedTools,
+        usage: payload?.usage
+          ? {
+              promptTokens: payload.usage.prompt_tokens ?? null,
+              completionTokens: payload.usage.completion_tokens ?? null,
+              totalTokens: payload.usage.total_tokens ?? null,
+            }
+          : null,
+      }
+    }
+
+    const fallbackText =
+      lastPayload?.choices?.[0]?.message?.content ||
+      lastPayload?.choices?.[0]?.message?.reasoning
+    if (!fallbackText) {
+      throw new ApiError(
+        502,
+        'AI_EMPTY_RESPONSE',
+        'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
+      )
+    }
+
+    return {
+      content: cleanResponseText(fallbackText),
+      model: lastPayload?.model ?? targetModel,
+      finishReason: lastPayload?.choices?.[0]?.finish_reason ?? null,
+      toolCalls: executedTools,
+      usage: null,
     }
   }
 

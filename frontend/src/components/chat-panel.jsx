@@ -53,13 +53,21 @@ function ChatBubble({ message, showMeta }) {
         {showMeta &&
         !isUser &&
         !isError &&
-        (message.model || message.classification) ? (
+        (message.model || message.classification || message.toolCalls?.length) ? (
           <div className="flex flex-wrap items-center gap-1.5">
             {message.model ? (
               <span className="border border-line bg-mist px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-muted">
                 {message.model}
               </span>
             ) : null}
+            {message.toolCalls?.map((tool, toolIdx) => (
+              <span
+                key={`${tool.name}-${toolIdx}`}
+                className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-emerald-800"
+              >
+                tool: {tool.name}
+              </span>
+            ))}
             {message.classification?.available ? (
               <span className="border border-line bg-mist px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-muted">
                 {message.classification.label}
@@ -122,6 +130,7 @@ export function ChatPanel({
           role: 'assistant',
           content: data.reply || 'Maaf, tidak ada jawaban yang diterima.',
           model: data.model ?? null,
+          toolCalls: Array.isArray(data.toolCalls) ? data.toolCalls : [],
           classification: data.classification ?? null,
           needsClarification: data.classification?.needsClarification ?? false,
         },

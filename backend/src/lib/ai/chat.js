@@ -4,6 +4,7 @@ import { classifyMessage } from './classifier.js'
 import { buildKnowledgeContext, loadKnowledgeBase } from './knowledge.js'
 import { chatCompletion } from './openrouter.js'
 import { getAiSettings, isAiEnabled } from './settings.js'
+import { executeAgentTool, getAgentTools } from './tools.js'
 
 /**
  * Orkestrasi chatbot:
@@ -45,7 +46,12 @@ function sanitizeHistory(history) {
     }))
 }
 
-export async function respondToMessage({ text, history, classification: providedClassification }) {
+export async function respondToMessage({
+  text,
+  history,
+  classification: providedClassification,
+  context: agentInput = {},
+}) {
   if (!isAiEnabled()) {
     throw new ApiError(
       503,
@@ -66,26 +72,41 @@ export async function respondToMessage({ text, history, classification: provided
     knowledge,
   })
 
+  const agentContext = {
+    channel: agentInput.channel || 'WEB',
+    senderPhone: agentInput.senderPhone || null,
+    chatId: agentInput.chatId || null,
+    contactName: agentInput.contactName || null,
+    isStaff: Boolean(agentInput.isStaff),
+    existingOrder: agentInput.existingOrder || null,
+    createdOrder: null,
+  }
+  const allowOrderCreation = agentInput.allowOrderCreation ?? true
+  const tools = getAgentTools({ allowOrderCreation })
+
   const basePrompt = settings.systemPrompt || 'Kamu adalah asisten resmi Depot Air Minum Tirta Mandiri yang ramah dan solutif.'
   const systemInstruction = [
     basePrompt,
     '\nKONTEKS RESMI DEPOT:\n' + context.text,
+    '\nKEMAMPUAN TOOL AGENTIC:',
+    '- Kamu dibekali tools (`get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, dan `create_order_draft`).',
+    '- Gunakan tool saat pelanggan menanyakan harga terbaru, status kualitas air/filter, estimasi waktu pengantaran (ETA), melacak status pesanan, atau ingin langsung membuat pesanan ketika datanya lengkap.',
     '\nPANDUAN INTERAKSI CERDAS & RINGKAS:',
     '- Jawab dalam bahasa Indonesia yang ramah, sopan, dan ringkas (maksimal 3-4 kalimat). Pastikan seluruh kalimat selesai utuh dan TIDAK TERPOTONG.',
     '- Tanggapi sapaan santai ("halo", "pagi", "siang", "min", dsb.) dengan ramah dan tawarkan bantuan terkait depot air.',
-    '- JIKA PELANGGAN INGIN MEMESAN GALON di awal tapi data belum lengkap, LANGSUNG TANYAKAN 4 POIN LENGKAP INI:',
-    '  1. Atas nama siapa pemesanannya?',
-    '  2. Berapa galon dan ukuran berapa (19L Rp 6.000 atau 6L Rp 4.000)?',
-    '  3. Mau diantar ke rumah (mohon sebutkan alamat lengkap) atau diambil langsung di depot?',
+    '- JIKA PELANGGAN INGIN MEMESAN GALON di awal tapi data belum lengkap, LANGSUNG TANYAKAN POIN YANG MASIH KURANG:',
+    '  1. Atas nama siapa pemesanannya? (dan nomor HP/WA jika belum diketahui)',
+    '  2. Berapa galon dan ukuran berapa?',
+    '  3. Mau diantar ke rumah (sebutkan alamat lengkap) atau diambil langsung di depot?',
     '  4. Mau bayar Tunai (COD / cash saat sampai) atau Non-Tunai (QRIS / Transfer)?',
     '- JIKA PELANGGAN SUDAH MENJAWAB SEBAGIAN DATA:',
-    '  * Tanyakan HANYA informasi yang masih kurang secara santai dan spesifik (misal: "Boleh infokan mau pesan berapa galon dan pembayarannya mau tunai atau non-tunai?").',
+    '  * Tanyakan HANYA informasi yang masih kurang secara santai dan spesifik.',
     '  * JANGAN mengulang pertanyaan yang sudah dijawab.',
-    '  * JANGAN mengucapkan terima kasih seolah pesanan sudah selesai tercatat jika alamat, jumlah galon, atau metode bayar belum ada.',
+    '  * JANGAN mengucapkan terima kasih seolah pesanan sudah selesai tercatat sebelum `create_order_draft` berhasil dipanggil.',
     '- JIKA PELANGGAN MEMILIH ATAU BERTANYA NON-TUNAI / QRIS:',
     '  * Jelaskan bahwa depot menerima QRIS atas nama RAFFA NAGOK.',
     '  * Berikan tautan langsung untuk melihat barcode QRIS: ' + (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '') + '/qris.png',
-    '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat WhatsApp ini.',
+    '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat ini.',
   ].join('\n')
 
   const messages = [
@@ -99,6 +120,8 @@ export async function respondToMessage({ text, history, classification: provided
     messages,
     temperature: settings.temperature,
     maxTokens: settings.maxTokens,
+    tools,
+    onToolCall: (name, args) => executeAgentTool(name, args, agentContext),
   })
 
   return {
@@ -107,6 +130,8 @@ export async function respondToMessage({ text, history, classification: provided
     classification,
     model: result.model,
     knowledgeSources: context.sources,
+    toolCalls: result.toolCalls ?? [],
+    createdOrder: agentContext.createdOrder ?? null,
     usage: result.usage,
   }
 }
