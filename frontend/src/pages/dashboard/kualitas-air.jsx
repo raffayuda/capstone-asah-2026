@@ -5,9 +5,12 @@ import {
   FlaskConical,
   RefreshCw,
   ShieldAlert,
+  SwitchCamera,
+  Upload,
   Wrench,
+  X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/page-header'
@@ -91,8 +94,15 @@ export function KualitasAir() {
   })
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [facingMode, setFacingMode] = useState('environment')
+  const [cameraError, setCameraError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [servicingId, setServicingId] = useState(null)
+
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+  const fileInputRef = useRef(null)
 
   const [selectedPhotoCheckId, setSelectedPhotoCheckId] = useState(null)
 
@@ -116,11 +126,114 @@ export function KualitasAir() {
     }
   }, [modalPhotoResource.data])
 
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    setCameraOpen(false)
+  }, [])
+
   useEffect(() => {
     return () => {
       if (photoPreview) URL.revokeObjectURL(photoPreview)
     }
   }, [photoPreview])
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current
+      videoRef.current.play().catch(() => {})
+    }
+  }, [cameraOpen])
+
+  async function startCamera(nextFacing = facingMode) {
+    setCameraError(null)
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const msg = 'Browser ini tidak mendukung akses kamera langsung. Gunakan tombol Pilih File.'
+      setCameraError(msg)
+      toast.error(msg)
+      return
+    }
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: nextFacing } },
+        audio: false,
+      })
+      streamRef.current = stream
+      setFacingMode(nextFacing)
+      setCameraOpen(true)
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream
+        videoRef.current.play().catch(() => {})
+      }
+    } catch {
+      const msg = 'Izin kamera ditolak atau kamera tidak ditemukan pada perangkat ini.'
+      setCameraError(msg)
+      toast.error(msg)
+      setCameraOpen(false)
+    }
+  }
+
+  function handleCapturePhoto() {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      toast.error('Kamera belum siap. Tunggu sebentar lalu coba jepret lagi.')
+      return
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          toast.error('Gagal mengambil gambar dari kamera.')
+          return
+        }
+        const capturedFile = new File([blob], `sampel-air-${Date.now()}.jpg`, {
+          type: 'image/jpeg',
+        })
+        if (photoPreview) URL.revokeObjectURL(photoPreview)
+        setPhotoFile(capturedFile)
+        setPhotoPreview(URL.createObjectURL(capturedFile))
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        stopCamera()
+        toast.success('Foto sampel berhasil diambil dari kamera')
+      },
+      'image/jpeg',
+      0.9,
+    )
+  }
+
+  function clearSelectedPhoto() {
+    if (photoPreview) URL.revokeObjectURL(photoPreview)
+    setPhotoFile(null)
+    setPhotoPreview(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
 
   function handlePhotoChange(event) {
     const file = event.target.files?.[0]
@@ -135,6 +248,7 @@ export function KualitasAir() {
       event.target.value = ''
       return
     }
+    stopCamera()
     if (photoPreview) URL.revokeObjectURL(photoPreview)
     setPhotoFile(file)
     setPhotoPreview(URL.createObjectURL(file))
@@ -361,21 +475,95 @@ export function KualitasAir() {
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <Label htmlFor="wq-photo">Foto air / katrid filter (opsional)</Label>
-                    <Input
+                    <input
+                      ref={fileInputRef}
                       id="wq-photo"
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handlePhotoChange}
+                      className="sr-only"
                     />
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload className="size-3.5" aria-hidden="true" />
+                        Pilih File
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => (cameraOpen ? stopCamera() : startCamera())}
+                      >
+                        <Camera className="size-3.5" aria-hidden="true" />
+                        {cameraOpen ? 'Tutup Kamera' : 'Ambil Foto Kamera'}
+                      </Button>
+                    </div>
+
+                    {cameraError ? (
+                      <p className="text-[11.5px] text-red-600">{cameraError}</p>
+                    ) : null}
+
+                    {cameraOpen ? (
+                      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-950 p-2">
+                        <video
+                          ref={videoRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          className="max-h-56 w-full rounded object-cover"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={handleCapturePhoto}
+                            className="flex-1"
+                          >
+                            <Camera className="size-3.5" aria-hidden="true" />
+                            Jepret Foto
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              startCamera(facingMode === 'environment' ? 'user' : 'environment')
+                            }
+                            aria-label="Ganti kamera depan/belakang"
+                          >
+                            <SwitchCamera className="size-3.5" aria-hidden="true" />
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={stopCamera}>
+                            Batal
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+
                     {photoPreview ? (
-                      <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 p-2">
+                      <div className="relative mt-2 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 p-2">
                         <img
                           src={photoPreview}
                           alt="Pratinjau sampel air"
                           className="max-h-40 w-full rounded object-contain"
                         />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={clearSelectedPhoto}
+                          className="mt-2 w-full"
+                        >
+                          <X className="size-3.5" aria-hidden="true" />
+                          Hapus Foto ({photoFile?.name || 'terpilih'})
+                        </Button>
                       </div>
                     ) : null}
                   </div>
