@@ -53,8 +53,17 @@ function priceLines(products) {
   )
 }
 
-export function buildRuleBasedReply({ intent, profile, products = [], order = null, hasAttachment = false }) {
+export function buildRuleBasedReply({
+  intent,
+  profile,
+  products = [],
+  order = null,
+  draft = null,
+  hasAttachment = false,
+  channel = 'WHATSAPP',
+}) {
   const lines = []
+  const chatChannelLabel = channel === 'TELEGRAM' ? 'Telegram' : 'WhatsApp'
 
   switch (intent) {
     case 'harga_produk': {
@@ -122,7 +131,7 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
               ? `Silakan scan barcode QRIS atau buka rincian pesanan di sini:\n${trackUrl}`
               : `Barcode QRIS dapat dilihat di sini:\n${getQrisImageUrl()}`,
             '',
-            'Setelah transfer, silakan kirimkan foto bukti transfer ke chat WhatsApp ini agar otomatis masuk ke sistem depot. 🙏',
+            `Setelah transfer, silakan kirimkan foto bukti transfer ke chat ${chatChannelLabel} ini agar otomatis masuk ke sistem depot. 🙏`,
           )
         } else {
           lines.push(
@@ -135,6 +144,64 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
         lines.push(
           'Mohon infokan atas nama siapa, mau diantar atau diambil di depot, jumlah galon, serta metode pembayaran (Tunai/COD atau Non-Tunai/Transfer) kak.',
         )
+      } else if (
+        draft &&
+        (draft.customerName ||
+          (draft.items && draft.items.length > 0) ||
+          draft.fulfillmentType ||
+          draft.address ||
+          draft.paymentMethod ||
+          (draft.ambiguousProducts && draft.ambiguousProducts.length > 0))
+      ) {
+        const isDelivery = draft.fulfillmentType === 'DELIVERY' || Boolean(draft.address)
+        const isPickup = draft.fulfillmentType === 'PICKUP'
+
+        lines.push(
+          `Baik${draft.customerName ? ` kak ${draft.customerName}` : ''}, data sementara yang sudah kami catat:`,
+        )
+        if (draft.customerName) lines.push(`• Atas nama: ${draft.customerName}`)
+        if (draft.items?.length) {
+          for (const item of draft.items) {
+            lines.push(`• Produk: ${item.quantity}x ${item.productName}`)
+          }
+        }
+        if (isDelivery) {
+          lines.push(`• Pengiriman: Diantar${draft.address ? ` (${draft.address})` : ''}`)
+        } else if (isPickup) {
+          lines.push('• Pengiriman: Diambil di depot')
+        }
+        if (draft.paymentMethod === 'TUNAI') {
+          lines.push('• Pembayaran: Tunai / COD')
+        } else if (draft.paymentMethod === 'NON_TUNAI') {
+          lines.push('• Pembayaran: Non-Tunai (QRIS / Transfer)')
+        }
+
+        const missingLines = []
+        if (draft.ambiguousProducts?.length > 1) {
+          missingLines.push('• Pilihan produk ukuran tersebut ada beberapa, mau yang mana & berapa galon?')
+          for (const candidate of draft.ambiguousProducts) {
+            missingLines.push(`  - ${candidate.name}: ${formatRupiah(candidate.price)}`)
+          }
+        } else if (!draft.items || draft.items.length === 0) {
+          missingLines.push('• Produk & jumlah galon yang dipesan (contoh: "2 galon 19L")')
+          if (products.length > 0) {
+            missingLines.push('  Pilihan layanan:')
+            missingLines.push(...priceLines(products).map((entry) => `  ${entry}`))
+          }
+        }
+        if (!draft.customerName) missingLines.push('• Atas nama siapa pemesanannya?')
+        if (!isDelivery && !isPickup) {
+          missingLines.push('• Mau diantar (sertakan alamat lengkap) atau diambil di depot?')
+        } else if (isDelivery && !draft.address) {
+          missingLines.push('• Alamat lengkap pengantaran?')
+        }
+        if (!draft.paymentMethod) {
+          missingLines.push('• Pembayaran Tunai (COD) atau Non-Tunai (QRIS / Transfer)?')
+        }
+
+        if (missingLines.length > 0) {
+          lines.push('', 'Mohon lengkapi informasi berikut agar pesanan langsung tercatat:', ...missingLines)
+        }
       } else {
         lines.push('Halo! Siap, kami bantu proses pemesanan galon.')
         lines.push(
@@ -144,7 +211,7 @@ export function buildRuleBasedReply({ intent, profile, products = [], order = nu
           '3. Mau diantar (sertakan alamat lengkap) atau diambil langsung di depot?',
           '4. Pembayaran mau Tunai / COD atau Non-Tunai (QRIS / Transfer)?',
           '',
-          'Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N RAFFA NAGOK) akan otomatis kami kirimkan ke chat ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏',
+          `Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N RAFFA NAGOK) akan otomatis kami kirimkan ke chat ${chatChannelLabel} ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏`,
         )
       }
       break

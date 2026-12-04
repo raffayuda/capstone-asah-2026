@@ -204,6 +204,46 @@ describe('penguraian pesan menjadi draf', () => {
 
     assert.equal(draft.items[0].quantity, 1)
   })
+
+  test('menangani format bernomor dan produk duplikat serta alamat di dalam kurung', () => {
+    const draft = parseOrderDraft({
+      message: '1. Raffa\n2. 19L\n3. diantar ( Jalan Sudirman )\n4. non-tunai (qris)',
+      products: [
+        { id: 'test-galon-19', name: 'Galon 19 Liter', price: 6000 },
+        { id: 'real-galon-19', name: 'Galon 19 Liter', price: 6000 },
+        { id: 'real-galon-6', name: 'Galon 6 Liter', price: 4000 },
+      ],
+    })
+
+    assert.equal(draft.customerName, 'Raffa')
+    assert.equal(draft.items.length, 1)
+    assert.equal(draft.items[0].productId, 'real-galon-19')
+    assert.equal(draft.items[0].quantity, 1)
+    assert.equal(draft.fulfillmentType, 'DELIVERY')
+    assert.equal(draft.address, 'Jalan Sudirman')
+    assert.equal(draft.paymentMethod, 'NON_TUNAI')
+  })
+
+  test('balasan rule-based tidak mengulang pertanyaan 1-4 bila data parsial sudah ada', () => {
+    const reply = buildRuleBasedReply({
+      intent: 'pemesanan',
+      profile: null,
+      products: [{ id: 'p1', name: 'Galon 19 Liter', price: 6000 }],
+      order: null,
+      draft: {
+        customerName: 'Raffa',
+        items: [],
+        fulfillmentType: 'DELIVERY',
+        address: 'Jalan Sudirman',
+        paymentMethod: 'NON_TUNAI',
+      },
+      channel: 'TELEGRAM',
+    })
+
+    assert.match(reply, /kak Raffa/i)
+    assert.match(reply, /Jalan Sudirman/i)
+    assert.doesNotMatch(reply, /1\. Atas nama siapa/i)
+  })
 })
 
 describe('webhook WhatsApp', () => {

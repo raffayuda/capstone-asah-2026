@@ -14,7 +14,12 @@ import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { proofAbsolutePath } from '../upload.js'
 import { resolveIntent } from '../whatsapp/intent.js'
-import { isOrderReadyToCreate, parseOrderDraft } from '../whatsapp/order-parser.js'
+import {
+  hasPartialOrderData,
+  isOrderReadyToCreate,
+  mergeOrderDrafts,
+  parseOrderDraft,
+} from '../whatsapp/order-parser.js'
 import { buildRuleBasedReply } from '../whatsapp/reply.js'
 import {
   downloadTelegramFileBuffer,
@@ -26,6 +31,7 @@ import {
 
 const mediaRoot = resolveStorageDir(env.TELEGRAM_MEDIA_DIR)
 const OPEN_ORDER_WINDOW_MS = 60 * 60 * 1000
+const MULTI_TURN_DRAFT_WINDOW_MS = 15 * 60 * 1000
 
 const FALLBACK_REPLY =
   'Terima kasih, pesan Anda sudah kami terima. Petugas depot akan segera membalas.'
@@ -224,6 +230,46 @@ async function downloadInboundMedia(message) {
     console.error('[telegram] gagal mengunduh foto:', error?.message)
     return null
   }
+}
+
+async function buildEffectiveTelegramDraft({ chatId, currentId, body, products, existingOrder }) {
+  const currentDraft = body ? parseOrderDraft({ message: body, products }) : null
+  if (existingOrder || (currentDraft && isOrderReadyToCreate(currentDraft))) {
+    return currentDraft
+  }
+
+  const recentRows = await prisma.telegramMessage.findMany({
+    where: {
+      chatId,
+      direction: 'IN',
+      orderId: null,
+      id: currentId ? { not: currentId } : undefined,
+      body: { not: null },
+      createdAt: { gte: new Date(Date.now() - MULTI_TURN_DRAFT_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 3,
+    select: { body: true },
+  })
+
+  const priorBodies = recentRows
+    .reverse()
+    .map((r) => r.body)
+    .filter((text) => text && text !== '/start')
+
+  if (priorBodies.length === 0) return currentDraft
+
+  let merged = null
+  for (const prevText of priorBodies) {
+    const prevDraft = parseOrderDraft({ message: prevText, products })
+    if (hasPartialOrderData(prevDraft)) {
+      merged = mergeOrderDrafts(merged, prevDraft)
+    }
+  }
+
+  if (!merged) return currentDraft
+  if (!currentDraft) return merged
+  return hasPartialOrderData(currentDraft) ? mergeOrderDrafts(merged, currentDraft) : currentDraft
 }
 
 async function processOrUpdateTelegramOrder({ customer, message, contactName, products, draft }) {
@@ -430,34 +476,48 @@ export async function handleTelegramUpdate(update) {
     }
   }
 
-  // 2) Ekstraksi pesanan jika sudah punya nomor HP
+  // 2) Ekstraksi pesanan jika sudah punya nomor HP (termasuk lanjutkan draf setelah kirim kontak)
   let order = null
+  let activeDraft = null
   let needsPhoneForOrder = false
 
-  if (env.TELEGRAM_AUTO_ORDER && body && body !== '/start') {
+  if (env.TELEGRAM_AUTO_ORDER && (body || message.contact) && body !== '/start') {
     const products = await prisma.product.findMany({
       where: { isActive: true },
       select: { id: true, name: true, price: true },
       orderBy: { createdAt: 'asc' },
     })
-    const draft = parseOrderDraft({ message: body, products })
     const existing = await findOpenTelegramOrder(customer)
-    const hasIntentOrder =
-      draft.items.length > 0 ||
-      intent === 'pemesanan' ||
-      Boolean(existing && (draft.customerName || draft.address || draft.paymentMethod))
+    const draft = await buildEffectiveTelegramDraft({
+      chatId,
+      currentId: inbound.id,
+      body,
+      products,
+      existingOrder: existing,
+    })
+    activeDraft = draft
 
-    if (hasIntentOrder) {
+    const hasDraftActivity = Boolean(draft && hasPartialOrderData(draft))
+    const hasIntentOrder =
+      Boolean(body) &&
+      (draft?.items?.length > 0 ||
+        intent === 'pemesanan' ||
+        Boolean(existing && (draft?.customerName || draft?.address || draft?.paymentMethod)))
+
+    const shouldResumeAfterContact =
+      Boolean(message.contact && customer?.phone && draft && isOrderReadyToCreate(draft, contactName))
+
+    if (hasIntentOrder || shouldResumeAfterContact || (body && hasDraftActivity && intent === 'lainnya')) {
       intent = 'pemesanan'
       if (!customer?.phone) {
         needsPhoneForOrder = true
       } else {
         const result = await processOrUpdateTelegramOrder({
           customer,
-          message: body,
+          message: draft?.notes || body || '',
           contactName,
           products,
-          draft,
+          draft: draft || { items: [] },
         })
         order = result.order
         if (order?.id) {
@@ -476,8 +536,21 @@ export async function handleTelegramUpdate(update) {
   let replyMarkup
 
   if (message.contact) {
-    reply = `Terima kasih! Nomor HP Anda (${customer?.phone}) sudah terhubung. Sekarang Anda bisa langsung memesan galon atau mengirim foto bukti transfer di chat ini.`
     replyMarkup = { remove_keyboard: true }
+    if (order) {
+      const knowledge = await loadKnowledgeBase()
+      const confirmText = buildRuleBasedReply({
+        intent: 'pemesanan',
+        profile: knowledge.profile,
+        products: knowledge.products,
+        order,
+        draft: activeDraft,
+        channel: 'TELEGRAM',
+      })
+      reply = `Terima kasih! Nomor HP Anda (${customer?.phone}) sudah terhubung.\n\n${confirmText}`
+    } else {
+      reply = `Terima kasih! Nomor HP Anda (${customer?.phone}) sudah terhubung. Sekarang Anda bisa langsung memesan galon atau mengirim foto bukti transfer di chat ini.`
+    }
   } else if (body === '/start') {
     reply =
       'Halo! Selamat datang di Bot Resmi Depot Air Minum Tirta Mandiri.\n' +
@@ -524,6 +597,8 @@ export async function handleTelegramUpdate(update) {
         profile: knowledge.profile,
         products: knowledge.products,
         order,
+        draft: activeDraft,
+        channel: 'TELEGRAM',
       })
     }
   } else {
@@ -533,10 +608,12 @@ export async function handleTelegramUpdate(update) {
       profile: knowledge.profile,
       products: knowledge.products,
       order,
+      draft: activeDraft,
+      channel: 'TELEGRAM',
     })
   }
 
-  if (order?.orderNumber) {
+  if (order?.orderNumber && (env.TELEGRAM_REPLY_MODE === 'ai' || !reply.includes(order.orderNumber))) {
     const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
     const trackingUrl = order.accessToken
       ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}`
@@ -554,10 +631,10 @@ export async function handleTelegramUpdate(update) {
     reply = `${reply}${footer}`
   }
 
-  const isQrisAsked = /\b(qris|barcode|transfer|tf|non\s?tunai|rekening|dana|gopay|ovo)\b/i.test(
-    body ?? '',
-  )
-  const shouldAttachQris = isQrisAsked || order?.paymentMethod === 'NON_TUNAI'
+  const isQrisDirectlyAsked =
+    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
+    !(intent === 'pemesanan' && !order)
+  const shouldAttachQris = Boolean(order?.paymentMethod === 'NON_TUNAI') || isQrisDirectlyAsked
   const qrisBuffer = shouldAttachQris ? loadQrisBuffer() : null
 
   try {

@@ -126,8 +126,10 @@ before(async () => {
 after(async () => {
   await prisma.waterQualityCheck.deleteMany({ where: { notes: 'test_check_auto' } })
   await prisma.telegramMessage.deleteMany({ where: { chatId: '888111222' } })
+  await prisma.orderItem.deleteMany({ where: { order: { customerPhone: '6281299988877' } } })
   await prisma.order.deleteMany({ where: { customerPhone: '6281299988877' } })
   await prisma.customer.deleteMany({ where: { phone: '6281299988877' } })
+  await prisma.product.deleteMany({ where: { id: 'test-galon-19' } }).catch(() => {})
   await prisma.user.deleteMany({ where: { email: 'wq-owner@test.local' } })
   await new Promise((resolve) => mockServer.close(resolve))
 })
@@ -217,6 +219,26 @@ describe('Delivery ETA, Water Quality, & Telegram Bot', () => {
     })
     assert.equal(updatedOrder.paymentStatus, 'MENUNGGU_VERIFIKASI')
     assert.ok(updatedOrder.proof, 'OrderPaymentProof harus terlampir dari foto Telegram')
+
+    // 4. Uji format bernomor (kasus nyata): 1. Raffa / 2. 19L / 3. diantar ( Jalan Sudirman ) / 4. non-tunai (qris)
+    tgRequests.length = 0
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90004,
+        message: {
+          message_id: 4,
+          chat: { id: 888111222, type: 'private' },
+          from: { id: 888111222, first_name: 'Raffa', username: 'raffa_tg', is_bot: false },
+          text: '1. Raffa\n2. 19L\n3. diantar ( Jalan Sudirman )\n4. non-tunai (qris)',
+        },
+      })
+      .expect(200)
+
+    const tgReplyPhoto = tgRequests.find((r) => r.url.endsWith('/sendPhoto'))
+    assert.ok(tgReplyPhoto, 'Bot harus kirim QRIS beserta rincian pesanan')
+    assert.doesNotMatch(tgReplyPhoto.raw || '', /Atas nama siapa pemesanannya\?/i)
   })
 
   test('Water quality overview, upload foto + pH + TDS, dan catat backwash filter', async () => {

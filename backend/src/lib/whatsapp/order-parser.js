@@ -86,30 +86,45 @@ function detectPaymentMethod(text) {
   return null
 }
 
+function cleanAddressValue(rawValue) {
+  let clean = String(rawValue ?? '')
+    .replace(/^(?:diantar|antar|dikirim|kirim|delivery)\b[\s:,\-]*/i, '')
+    .replace(/^\(\s*(.+?)\s*\)$/, '$1')
+    .replace(/^(?:alamat(?:nya)?|ke\s+rumah|nya|di|ke)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  // Jika baris berisi instruksi ambil di depot tanpa nama jalan/rumah, bukan alamat antar.
+  const looksLikePickupOnly =
+    /\b(ambil|diambil|pickup|pick\s?up|ke\s+depot|datang\s+langsung)\b/i.test(clean) &&
+    !/\b(jl|jalan|gg|gang|rt|rw|no\.?|blok|perum|komplek|kec|kel|kp|rumah)\b/i.test(clean)
+  if (looksLikePickupOnly) return null
+
+  return clean.length >= 5 ? clean.slice(0, 300) : null
+}
+
 function extractAddress(message) {
   const raw = String(message ?? '')
-  const listMatch = raw.match(/(?:^|\n)\s*3\s*[\.\):\-]\s*(?:(?:ke\s+)?rumah\s*[,;]?\s*)?(?:alamat(?:nya)?\s*[:\-]?\s*)?([^\n\r]+)/i)
+  const listMatch = raw.match(/(?:^|\n)\s*3\s*[\.\):\-]\s*([^\n\r]+)/i)
   if (listMatch) {
-    let clean = listMatch[1].replace(/^(?:nya|di|ke)\s+/i, '').replace(/\s+/g, ' ').trim()
-    if (clean.length >= 5) return clean.slice(0, 300)
+    const cleaned = cleanAddressValue(listMatch[1])
+    if (cleaned) return cleaned
   }
 
   const match = raw.match(
-    /(?:alamat(?:nya)?|antar ke|kirim ke|dikirim ke|diantar ke|antar ke rumah)\s*[:\-]?\s*(.+)/i,
+    /(?:alamat(?:nya)?|antar ke|kirim ke|dikirim ke|diantar ke|antar ke rumah)\s*[:\-]?\s*([^\n\r]+)/i,
   )
   if (!match) return null
 
-  let value = match[1].replace(/^(?:nya|di|ke)\s+/i, '').replace(/\s+/g, ' ').trim()
-  if (value.length < 5) return null
-  return value.slice(0, 300)
+  return cleanAddressValue(match[1])
 }
 
 function extractCustomerName(message) {
   const text = String(message ?? '').trim()
   const patterns = [
-    /(?:^|\n)\s*1\s*[\.\):\-]\s*([a-zA-Z\s'.]{2,40})/i,
-    /\b(?:atas\s+nama|a\/n|nama\s+pemesan|nama\s+saya|nama)\s*[:\-]?\s*([a-zA-Z\s'.]{2,40})/i,
-    /^(?:saya\s+)?([a-zA-Z\s'.]{2,30})\s*,\s*(?:alamat|jl|jalan|antar|ambil)/i,
+    /(?:^|\n)\s*1\s*[\.\):\-]\s*([a-zA-Z '.]{2,40})/i,
+    /\b(?:atas\s+nama|a\/n|nama\s+pemesan|nama\s+saya|nama)\s*[:\-]?\s*([a-zA-Z '.]{2,40})/i,
+    /^(?:saya\s+)?([a-zA-Z '.]{2,30})\s*,\s*(?:alamat|jl|jalan|antar|ambil)/i,
   ]
   for (const pattern of patterns) {
     const match = text.match(pattern)
@@ -138,6 +153,23 @@ function detectFulfillmentType(text) {
   return null
 }
 
+function resolveSizeCandidates(candidates) {
+  if (!candidates || candidates.length === 0) return { product: null, ambiguous: [] }
+  const sorted = [...candidates].sort(
+    (a, b) => Number(String(a.id).startsWith('test-')) - Number(String(b.id).startsWith('test-')),
+  )
+  const uniqueByName = new Map()
+  for (const product of sorted) {
+    const key = `${normalize(product.name)}|${product.price ?? ''}`
+    if (!uniqueByName.has(key)) {
+      uniqueByName.set(key, product)
+    }
+  }
+  const unique = [...uniqueByName.values()]
+  if (unique.length === 1) return { product: unique[0], ambiguous: [] }
+  return { product: null, ambiguous: unique }
+}
+
 /** Cek apakah data pesanan sudah cukup lengkap sebelum dibuat ke dashboard. */
 export function isOrderReadyToCreate(draft, contactName = null) {
   if (!draft || !draft.items || draft.items.length === 0) return false
@@ -154,23 +186,62 @@ export function isOrderReadyToCreate(draft, contactName = null) {
   return true
 }
 
+export function hasPartialOrderData(draft) {
+  if (!draft) return false
+  return Boolean(
+    draft.customerName ||
+      (draft.items && draft.items.length > 0) ||
+      draft.fulfillmentType ||
+      draft.address ||
+      draft.paymentMethod ||
+      (draft.ambiguousProducts && draft.ambiguousProducts.length > 0),
+  )
+}
+
+export function mergeOrderDrafts(baseDraft, newerDraft) {
+  if (!baseDraft) return newerDraft
+  if (!newerDraft) return baseDraft
+
+  const fulfillmentType = newerDraft.fulfillmentType || baseDraft.fulfillmentType || (newerDraft.address || baseDraft.address ? 'DELIVERY' : null)
+  const address = fulfillmentType === 'PICKUP' ? null : newerDraft.address || baseDraft.address
+  const items = newerDraft.items?.length ? newerDraft.items : baseDraft.items || []
+  const ambiguousProducts = items.length ? [] : newerDraft.ambiguousProducts?.length ? newerDraft.ambiguousProducts : baseDraft.ambiguousProducts || []
+
+  return {
+    customerName: newerDraft.customerName || baseDraft.customerName || null,
+    items,
+    ambiguousProducts,
+    fulfillmentType,
+    paymentMethod: newerDraft.paymentMethod || baseDraft.paymentMethod || null,
+    address: address || null,
+    notes: [baseDraft.notes, newerDraft.notes].filter(Boolean).join(' | ').slice(0, 500) || null,
+  }
+}
+
 /**
  * @param {{ message: string, products: Array<{id:string,name:string,price:number}> }} input
- * @returns {{ customerName: string|null, items: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
+ * @returns {{ customerName: string|null, items: Array, ambiguousProducts?: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
  */
 export function parseOrderDraft({ message, products }) {
   const text = normalize(message)
   const matched = []
+  let ambiguousProducts = []
+  const seenNormalizedNames = new Set()
 
-  // 1) Cocokkan nama produk secara utuh.
-  for (const product of products) {
+  const sortedProducts = [...products].sort(
+    (a, b) => Number(String(a.id).startsWith('test-')) - Number(String(b.id).startsWith('test-')),
+  )
+
+  // 1) Cocokkan nama produk secara utuh (hindari dobel bila nama produk identik).
+  for (const product of sortedProducts) {
     const name = normalize(product.name)
-    if (name && text.includes(name)) {
+    if (name && !seenNormalizedNames.has(name) && text.includes(name)) {
+      seenNormalizedNames.add(name)
       matched.push({ product, quantity: findQuantity(text, name) })
     }
   }
 
-  // 2) Bila belum ada, periksa pola list '2. [qty] [ukuran]' (mis. '2. 19' atau '2. 2 galon 19')
+  // 2) Bila belum ada, periksa pola list '2. [qty] [ukuran]' (mis. '2. 19L' atau '2. 2 galon 19')
   if (matched.length === 0) {
     const listLineMatch = String(message ?? '').match(/(?:^|\n)\s*2\s*[\.\):\-]\s*([^\n\r]+)/i)
     if (listLineMatch) {
@@ -188,11 +259,14 @@ export function parseOrderDraft({ message, products }) {
             targetSize = '19'
           }
         }
-        const candidates = products.filter((p) =>
+        const candidates = sortedProducts.filter((p) =>
           new RegExp(`\\b${targetSize}\\s*(?:liter|l)?\\b`, 'i').test(normalize(p.name)),
         )
-        if (candidates.length === 1) {
-          matched.push({ product: candidates[0], quantity: clampQuantity(qty) || 1 })
+        const resolved = resolveSizeCandidates(candidates)
+        if (resolved.product) {
+          matched.push({ product: resolved.product, quantity: clampQuantity(qty) || 1 })
+        } else if (resolved.ambiguous.length > 1) {
+          ambiguousProducts = resolved.ambiguous
         }
       }
     }
@@ -203,18 +277,21 @@ export function parseOrderDraft({ message, products }) {
     const sizeMatch = text.match(/\b(\d{1,3})\s*(?:liter|l)\b/)
     if (sizeMatch) {
       const targetSize = sizeMatch[1]
-      const candidates = products.filter((product) => {
+      const candidates = sortedProducts.filter((product) => {
         const prodNormalized = normalize(product.name)
         return new RegExp(`\\b${targetSize}\\s*(?:liter|l)?\\b`).test(prodNormalized)
       })
-      if (candidates.length === 1) {
-        matched.push({ product: candidates[0], quantity: findQuantity(text, sizeMatch[0]) })
+      const resolved = resolveSizeCandidates(candidates)
+      if (resolved.product) {
+        matched.push({ product: resolved.product, quantity: findQuantity(text, sizeMatch[0]) })
+      } else if (resolved.ambiguous.length > 1) {
+        ambiguousProducts = resolved.ambiguous
       }
     }
   }
 
-  // 3) Bila menyebut galon / isi ulang dengan kuantitas yang jelas (angka atau kata bilangan), default ke 19L
-  if (matched.length === 0 && products.length > 0) {
+  // 4) Bila menyebut galon / isi ulang dengan kuantitas yang jelas (angka atau kata bilangan), default ke 19L
+  if (matched.length === 0 && sortedProducts.length > 0) {
     const isQuestionOrInquiry = /\b(berapa|harga|brp|apakah|ada\s+yang|jam|tutup|buka|alamat|lokasi)\b/i.test(text)
     if (!isQuestionOrInquiry) {
       const numberWordsList = Object.keys(NUMBER_WORDS).join('|')
@@ -225,7 +302,7 @@ export function parseOrderDraft({ message, products }) {
       if (match) {
         const rawDigits = match[1] ? Number(match[1]) : (match[2] ? NUMBER_WORDS[match[2]] : null)
         const qty = rawDigits ? clampQuantity(rawDigits) || 1 : 1
-        const defaultProduct = products.find((p) => /19\s*(?:liter|l)/i.test(p.name)) || products[0]
+        const defaultProduct = sortedProducts.find((p) => /19\s*(?:liter|l)/i.test(p.name)) || sortedProducts[0]
         matched.push({ product: defaultProduct, quantity: qty })
       }
     }
@@ -244,6 +321,7 @@ export function parseOrderDraft({ message, products }) {
   return {
     customerName: extractCustomerName(message),
     items,
+    ambiguousProducts,
     fulfillmentType,
     paymentMethod: detectPaymentMethod(text),
     address,

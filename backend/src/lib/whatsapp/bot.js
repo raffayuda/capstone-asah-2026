@@ -15,7 +15,12 @@ import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
 import { resolveIntent } from './intent.js'
-import { isOrderReadyToCreate, parseOrderDraft } from './order-parser.js'
+import {
+  hasPartialOrderData,
+  isOrderReadyToCreate,
+  mergeOrderDrafts,
+  parseOrderDraft,
+} from './order-parser.js'
 import { buildRuleBasedReply } from './reply.js'
 
 /**
@@ -44,6 +49,7 @@ const ATTACHMENT_REPLY =
   'Jika ini merupakan bukti transfer pembayaran, silakan sebutkan detail pesanan Anda (jumlah galon & atas nama siapa) agar dapat segera kami cocokkan. 🙏'
 
 const OPEN_ORDER_WINDOW_MS = 60 * 60 * 1000
+const MULTI_TURN_DRAFT_WINDOW_MS = 15 * 60 * 1000
 
 // Jendela waktu pencocokan "echo": pesan masuk yang isinya sama dengan balasan
 // kita baru-baru ini dianggap sebagai pantulan pesan sendiri, bukan pesan baru.
@@ -281,7 +287,43 @@ async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
   })
 }
 
-async function createDraftOrder({ message, sender, contactName, products }) {
+async function buildEffectiveWhatsappDraft({ sender, currentId, body, products, existingOrder }) {
+  const currentDraft = body ? parseOrderDraft({ message: body, products }) : null
+  if (existingOrder || (currentDraft && isOrderReadyToCreate(currentDraft))) {
+    return currentDraft
+  }
+
+  const recentRows = await prisma.whatsappMessage.findMany({
+    where: {
+      sender,
+      direction: 'IN',
+      orderId: null,
+      id: currentId ? { not: currentId } : undefined,
+      body: { not: null },
+      createdAt: { gte: new Date(Date.now() - MULTI_TURN_DRAFT_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 3,
+    select: { body: true },
+  })
+
+  const priorBodies = recentRows.reverse().map((r) => r.body).filter(Boolean)
+  if (priorBodies.length === 0) return currentDraft
+
+  let merged = null
+  for (const prevText of priorBodies) {
+    const prevDraft = parseOrderDraft({ message: prevText, products })
+    if (hasPartialOrderData(prevDraft)) {
+      merged = mergeOrderDrafts(merged, prevDraft)
+    }
+  }
+
+  if (!merged) return currentDraft
+  if (!currentDraft) return merged
+  return hasPartialOrderData(currentDraft) ? mergeOrderDrafts(merged, currentDraft) : currentDraft
+}
+
+async function createDraftOrder({ message, sender, contactName, products, draft: preParsedDraft }) {
   const existing = await findOpenOrder(sender)
   if (existing) return { order: existing, created: false }
 
@@ -293,7 +335,7 @@ async function createDraftOrder({ message, sender, contactName, products }) {
       orderBy: { createdAt: 'asc' },
     }))
 
-  const draft = parseOrderDraft({ message, products: productList })
+  const draft = preParsedDraft || parseOrderDraft({ message, products: productList })
   const orderNumber = await generateOrderNumber()
 
   const items = draft.items.map((item) => ({
@@ -401,7 +443,7 @@ async function processOrUpdateDraftOrder({ message, sender, contactName, product
     return { order: null, created: false }
   }
 
-  return createDraftOrder({ message, sender, contactName, products })
+  return createDraftOrder({ message, sender, contactName, products, draft })
 }
 
 function sanitizeExtension(extension, mimeType) {
@@ -552,27 +594,40 @@ export async function handleInboundMessage(payload) {
 
   // 2) Ekstraksi pesanan dari percakapan (baik saat chat bot maupun chat admin asli)
   let order = proofOrder
+  let activeDraft = null
   if (env.WA_AUTO_ORDER) {
     const products = await prisma.product.findMany({
       where: { isActive: true },
       select: { id: true, name: true, price: true },
       orderBy: { createdAt: 'asc' },
     })
-    const draft = body ? parseOrderDraft({ message: body, products }) : { items: [] }
     const existing = await findOpenOrder(sender)
+    const draft = body
+      ? await buildEffectiveWhatsappDraft({
+          sender,
+          currentId: inbound.id,
+          body,
+          products,
+          existingOrder: existing,
+        })
+      : { items: [] }
+    activeDraft = draft
+
+    const hasDraftActivity = Boolean(draft && hasPartialOrderData(draft))
     const hasOrderUpdate =
       existing &&
-      (draft.customerName ||
-        draft.fulfillmentType ||
-        draft.address ||
-        draft.paymentMethod ||
-        draft.items.length > 0)
+      (draft?.customerName ||
+        draft?.fulfillmentType ||
+        draft?.address ||
+        draft?.paymentMethod ||
+        draft?.items?.length > 0)
 
-    if (draft.items.length > 0 || hasOrderUpdate) {
+    if (draft?.items?.length > 0 || hasOrderUpdate || (hasDraftActivity && intent === 'lainnya')) {
       intent = 'pemesanan'
     }
 
-    const shouldProcess = (draft.items.length > 0 || hasOrderUpdate) && !proofOrder
+    const shouldProcess =
+      (draft?.items?.length > 0 || hasOrderUpdate || intent === 'pemesanan') && !proofOrder
 
     if (shouldProcess) {
       try {
@@ -671,7 +726,7 @@ export async function handleInboundMessage(payload) {
           })
           .catch(() => {})
       }
-    } catch (error) {
+      } catch (error) {
       console.error('[wa] gagal menyusun balasan AI, beralih ke balasan aturan depot:', error?.message)
       try {
         const knowledge = await loadKnowledgeBase()
@@ -680,6 +735,8 @@ export async function handleInboundMessage(payload) {
           profile: knowledge.profile,
           products: knowledge.products,
           order,
+          draft: activeDraft,
+          channel: 'WHATSAPP',
         })
       } catch (err2) {
         reply = FALLBACK_REPLY
@@ -694,6 +751,8 @@ export async function handleInboundMessage(payload) {
         profile: knowledge.profile,
         products: knowledge.products,
         order,
+        draft: activeDraft,
+        channel: 'WHATSAPP',
       })
     } catch (error) {
       console.error('[wa] gagal menyusun balasan aturan:', error?.message)
@@ -717,12 +776,10 @@ export async function handleInboundMessage(payload) {
 
   rememberSentBody(sender, reply)
 
-  // Otomatis lampirkan foto QRIS jika:
-  // 1) Pelanggan menyebut qris / transfer / non-tunai / barcode
-  // 2) Pesanan aktif diset ke NON_TUNAI
+  // Otomatis lampirkan foto QRIS jika pesanan diset NON_TUNAI atau user minta QRIS di luar draf gagal.
   const isQrisAskedByCustomer =
-    /\b(qris|barcode|transfer|tf|non\s?tunai|rekening|dana|gopay|ovo|spay)\b/i.test(body ?? '') ||
-    /qris/i.test(body ?? '')
+    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
+    !(intent === 'pemesanan' && !order)
   const isOrderNonTunai = Boolean(order && order.paymentMethod === 'NON_TUNAI')
   const shouldAttachQris = isQrisAskedByCustomer || isOrderNonTunai
 
