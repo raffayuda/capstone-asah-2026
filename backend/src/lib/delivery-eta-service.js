@@ -78,7 +78,7 @@ export async function estimateDeliveryEta({
   const safeQty = Math.min(Math.max(Number(quantity) || 1, 1), 99)
   const preparationTimeMin = Math.min(30, 5 + (safeQty - 1) * 2)
 
-  const baseUrl = env.ML_SERVICE_URL?.trim().replace(/\/$/, '')
+  const baseUrl = (env.ML_SERVICE_URL?.trim() || env.AI_SERVICE_URL?.trim() || '').replace(/\/$/, '')
   if (baseUrl) {
     try {
       const response = await axios.post(

@@ -249,7 +249,7 @@ export async function getWaterQualityOverview() {
     latestCheck: checks[0] ?? null,
     checks,
     dailyEstimatedLiters,
-    mlConfigured: Boolean(env.ML_SERVICE_URL?.trim()),
+    mlConfigured: Boolean(env.ML_SERVICE_URL?.trim() || env.AI_SERVICE_URL?.trim()),
   }
 }
 
@@ -289,7 +289,7 @@ export async function createWaterQualityCheck({
   }
 
   let mlResult = null
-  const mlUrl = env.ML_SERVICE_URL?.trim().replace(/\/$/, '')
+  const mlUrl = (env.ML_SERVICE_URL?.trim() || env.AI_SERVICE_URL?.trim() || '').replace(/\/$/, '')
   if (mlUrl) {
     try {
       const response = await axios.post(
