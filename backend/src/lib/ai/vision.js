@@ -108,16 +108,45 @@ function normalizeAmount(value) {
 }
 
 /**
- * Deskripsikan kondisi kejernihan/kotoran foto sampel air atau katrid filter.
+ * Deskripsikan kondisi kejernihan/kotoran foto sampel air atau katrid filter,
+ * sekaligus deteksi apakah foto benar-benar menampilkan sampel air/filter.
  */
 export async function describeWaterPhoto({ base64DataUrl, ph = null, tdsPpm = null }) {
-  const prompt =
-    'Anda asisten inspeksi visual depot air minum. Nilai kejernihan visual dari foto sampel air atau katrid filter ini saja (JANGAN mengklaim nilai pH/TDS/bakteri dari foto). ' +
-    `Data alat ukur petugas: pH=${ph ?? 'tidak diukur'}, TDS=${tdsPpm ?? 'tidak diukur'} ppm. ` +
-    'Jawab singkat 1-2 kalimat bahasa Indonesia mengenai kejernihan, warna, atau adanya endapan/kotoran yang terlihat.'
+  const prompt = [
+    'Anda asisten inspeksi visual depot air minum.',
+    'Periksa apakah foto ini BENAR menampilkan sampel air minum (dalam gelas/wadah/galon) atau katrid filter air.',
+    `Data alat ukur petugas: pH=${ph ?? 'tidak diukur'}, TDS=${tdsPpm ?? 'tidak diukur'} ppm (JANGAN mengklaim pH/TDS dari foto).`,
+    'Kembalikan HANYA JSON valid tanpa teks tambahan:',
+    '{',
+    '  "isWaterSample": true/false,',
+    '  "description": "1-2 kalimat bahasa Indonesia tentang kejernihan/kotoran atau alasan mengapa foto bukan sampel air"',
+    '}',
+  ].join('\n')
 
   const result = await callVisionModel({ prompt, base64DataUrl, maxTokens: 320, timeoutMs: 14000 })
-  return result?.text ? result.text.slice(0, 500) : null
+  if (!result?.text) return null
+
+  const parsed = extractJsonObject(result.text)
+  if (parsed && typeof parsed === 'object' && typeof parsed.description === 'string') {
+    const description = parsed.description.trim().slice(0, 500)
+    if (!description) return null
+    return {
+      isWaterSample: Boolean(parsed.isWaterSample),
+      description,
+      model: result.model,
+    }
+  }
+
+  const text = result.text.trim().slice(0, 500)
+  const looksNonWater =
+    /\b(bukan\s+(?:sampel\s+)?air|rapat\s+daring|tangkapan\s+layar|screenshot|selfie|wajah|orang|dokumen|struk)\b/i.test(
+      text,
+    )
+  return {
+    isWaterSample: !looksNonWater,
+    description: text,
+    model: result.model,
+  }
 }
 
 /**

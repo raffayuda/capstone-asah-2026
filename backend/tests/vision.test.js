@@ -41,21 +41,39 @@ after(async () => {
 })
 
 describe('Vision AI Helper (Water Inspection & Payment Proof OCR)', () => {
-  test('describeWaterPhoto mengirim image_url dan mengembalikan deskripsi singkat', async () => {
+  test('describeWaterPhoto mengirim image_url dan mengembalikan status isWaterSample + deskripsi', async () => {
     capturedRequests = []
-    nextVisionResponse = 'Air tampak jernih tanpa endapan terlihat.'
+    nextVisionResponse = JSON.stringify({
+      isWaterSample: true,
+      description: 'Air tampak jernih tanpa endapan terlihat.',
+    })
 
-    const note = await describeWaterPhoto({
+    const res = await describeWaterPhoto({
       base64DataUrl: 'data:image/jpeg;base64,dGVzdA==',
       ph: 7.2,
       tdsPpm: 50,
     })
 
-    assert.equal(note, 'Air tampak jernih tanpa endapan terlihat.')
+    assert.equal(res.isWaterSample, true)
+    assert.equal(res.description, 'Air tampak jernih tanpa endapan terlihat.')
     assert.equal(capturedRequests.length, 1)
     const content = capturedRequests[0].messages[0].content
     assert.equal(content[1].type, 'image_url')
     assert.equal(content[1].image_url.url, 'data:image/jpeg;base64,dGVzdA==')
+  })
+
+  test('describeWaterPhoto mendeteksi foto non-air (misal tangkapan layar rapat)', async () => {
+    nextVisionResponse = JSON.stringify({
+      isWaterSample: false,
+      description: 'Foto menampilkan tangkapan layar rapat daring, bukan sampel air.',
+    })
+
+    const res = await describeWaterPhoto({
+      base64DataUrl: 'data:image/jpeg;base64,dGVzdA==',
+    })
+
+    assert.equal(res.isWaterSample, false)
+    assert.match(res.description, /bukan sampel air/i)
   })
 
   test('analyzePaymentProof menandai COCOK saat nominal struk sesuai tagihan', async () => {

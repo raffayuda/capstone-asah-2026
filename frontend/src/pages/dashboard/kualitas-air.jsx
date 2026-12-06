@@ -615,17 +615,31 @@ export function KualitasAir() {
                       </ul>
                     ) : null}
                     {latestCheck.visualLabel || latestCheck.visualNotes ? (
-                      <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 text-xs text-sky-900">
+                      <div
+                        className={
+                          latestCheck.visualLabel === 'BUKAN_SAMPEL' ||
+                          latestCheck.visualLabel === 'UNCERTAIN' ||
+                          latestCheck.visualLabel === 'DIRTY'
+                            ? 'rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900'
+                            : 'rounded-lg border border-sky-200 bg-sky-50/60 p-3 text-xs text-sky-900'
+                        }
+                      >
                         <p className="font-semibold">
                           Inspeksi Visual Foto:{' '}
-                          {latestCheck.visualLabel === 'DIRTY' ? 'Terindikasi Keruh/Kotor' : 'Jernih'}
+                          {latestCheck.visualLabel === 'BUKAN_SAMPEL'
+                            ? 'Bukan Sampel Air / Filter'
+                            : latestCheck.visualLabel === 'UNCERTAIN'
+                              ? 'Kurang Yakin (Perlu Foto Ulang)'
+                              : latestCheck.visualLabel === 'DIRTY'
+                                ? 'Terindikasi Keruh/Kotor'
+                                : 'Jernih'}
                           {latestCheck.visualConfidence !== null &&
                           latestCheck.visualConfidence !== undefined
                             ? ` (${Math.round(latestCheck.visualConfidence * 100)}%)`
                             : ''}
                         </p>
                         {latestCheck.visualNotes ? (
-                          <p className="mt-1 text-sky-800">{latestCheck.visualNotes}</p>
+                          <p className="mt-1 opacity-90">{latestCheck.visualNotes}</p>
                         ) : null}
                       </div>
                     ) : null}
@@ -762,7 +776,13 @@ export function KualitasAir() {
                               onClick={() => setSelectedPhotoCheckId(row.id)}
                             >
                               <Camera className="size-3.5" aria-hidden="true" />
-                              {row.visualLabel === 'DIRTY' ? 'Keruh' : 'Lihat Foto'}
+                              {row.visualLabel === 'DIRTY'
+                                ? 'Keruh'
+                                : row.visualLabel === 'BUKAN_SAMPEL'
+                                  ? 'Bukan Sampel'
+                                  : row.visualLabel === 'UNCERTAIN'
+                                    ? 'Ragu'
+                                    : 'Lihat Foto'}
                             </Button>
                           ) : (
                             <span className="text-xs text-slate-400">Tanpa foto</span>

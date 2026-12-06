@@ -282,15 +282,40 @@ export async function createWaterQualityCheck({
   })
 
   const riskStatus = mlResult?.risk_status || fallback.riskStatus
-  const reasons = Array.isArray(mlResult?.reasons) && mlResult.reasons.length
-    ? mlResult.reasons
-    : fallback.reasons
+  let reasons = Array.isArray(mlResult?.reasons) && mlResult.reasons.length
+    ? [...mlResult.reasons]
+    : [...fallback.reasons]
   const recommendedAction = mlResult?.recommended_action || fallback.recommendedAction
 
   const imagePred = mlResult?.image_prediction ?? null
   const tabularPred = mlResult?.tabular_prediction ?? null
 
-  const visionNote = await describeWaterPhotoWithVision({ base64DataUrl, ph, tdsPpm })
+  const visionResult = await describeWaterPhotoWithVision({ base64DataUrl, ph, tdsPpm })
+  const isNonWaterSample = Boolean(file && visionResult && visionResult.isWaterSample === false)
+
+  let visualLabel = null
+  let visualConfidence = null
+
+  if (isNonWaterSample) {
+    visualLabel = 'BUKAN_SAMPEL'
+    visualConfidence = null
+    reasons = reasons.filter(
+      (item) => !/^(?:Analisis visual foto|Foto menunjukkan indikasi)/i.test(String(item)),
+    )
+    reasons.push('Foto yang diunggah bukan sampel air atau katrid filter (prediksi visual diabaikan).')
+  } else if (imagePred) {
+    visualLabel = imagePred.visual_label ?? null
+    if (imagePred.visual_label === 'DIRTY') {
+      visualConfidence = imagePred.dirty_probability
+    } else if (imagePred.visual_label === 'CLEAN') {
+      visualConfidence = imagePred.clean_probability ?? null
+    } else {
+      visualConfidence = Math.max(
+        Number(imagePred.clean_probability) || 0,
+        Number(imagePred.dirty_probability) || 0,
+      )
+    }
+  }
 
   return prisma.waterQualityCheck.create({
     data: {
@@ -300,12 +325,9 @@ export async function createWaterQualityCheck({
       turbidityNtu,
       photoStorageKey: file?.path ? path.basename(file.path) : null,
       photoMimeType: file?.mimetype ?? null,
-      visualLabel: imagePred?.visual_label ?? null,
-      visualConfidence:
-        imagePred?.visual_label === 'DIRTY'
-          ? imagePred.dirty_probability
-          : imagePred?.clean_probability ?? null,
-      visualNotes: visionNote,
+      visualLabel,
+      visualConfidence,
+      visualNotes: visionResult?.description ?? null,
       tabularProbability: tabularPred?.potable_probability ?? null,
       riskStatus,
       reasons,
