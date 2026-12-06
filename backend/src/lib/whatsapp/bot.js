@@ -7,8 +7,9 @@ import axios from 'axios'
 import { env } from '../../config/env.js'
 import { classifyMessage } from '../ai/classifier.js'
 import { respondToMessage } from '../ai/chat.js'
-import { loadKnowledgeBase } from '../ai/knowledge.js'
+import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
+import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
 import { prisma } from '../prisma.js'
 import { loadQrisBuffer } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
@@ -299,6 +300,8 @@ async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
       },
     })
   })
+
+  return analyzeAndAnnotateOrderProof({ orderId }).catch(() => null)
 }
 
 async function buildEffectiveWhatsappDraft({ sender, currentId, body, products, existingOrder }) {
@@ -588,11 +591,12 @@ export async function handleInboundMessage(payload) {
 
   // 1) Otomatis deteksi bukti transfer jika ada foto struk dan pesanan aktif
   let proofOrder = null
+  let proofVision = null
   if (attachment) {
     proofOrder = await findActiveOrderForProof(sender)
     if (proofOrder) {
       try {
-        await attachWhatsappProof({
+        proofVision = await attachWhatsappProof({
           orderId: proofOrder.id,
           fileName: attachment.fileName,
           mimeType: attachment.mimeType,
@@ -691,7 +695,12 @@ export async function handleInboundMessage(payload) {
 
   // 4) Balasan otomatis jika bukti transfer berhasil diterima
   if (proofOrder) {
-    const proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
+    let proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
+    if (proofVision?.matchStatus === 'BUKAN_STRUK') {
+      proofReply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun sistem mendeteksi foto tersebut kemungkinan bukan struk transfer/QRIS. Jika salah kirim, silakan kirim ulang foto bukti transfer yang jelas ya kak. 🙏`
+    } else if (proofVision?.detectedAmount) {
+      proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima (Vision AI terbaca ${formatRupiah(proofVision.detectedAmount)}) dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
+    }
     rememberSentBody(sender, proofReply)
     try {
       await sendWhatsappMessage({

@@ -12,6 +12,7 @@ import {
   PROOF_VERIFICATION,
 } from '../lib/order-status.js'
 import {
+  analyzeAndAnnotateOrderProof,
   cancelOrder,
   completeOrder,
   createSubscription,
@@ -227,6 +228,18 @@ router.get(
     res.setHeader('Content-Type', proof.mimeType || 'application/octet-stream')
     res.setHeader('Content-Disposition', 'inline')
     res.sendFile(absolutePath)
+  }),
+)
+
+router.post(
+  '/orders/:id/proof/analyze',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const analysis = await analyzeAndAnnotateOrderProof({ orderId: req.params.id })
+    const proof = await prisma.orderPaymentProof.findUnique({
+      where: { orderId: req.params.id },
+    })
+    res.json({ data: { analysis, proof } })
   }),
 )
 

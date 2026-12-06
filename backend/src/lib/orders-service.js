@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { env } from '../config/env.js'
+import { analyzePaymentProof } from './ai/vision.js'
 import { estimateDeliveryEta } from './delivery-eta-service.js'
 import { jakartaDateKey } from './datetime.js'
 import { ApiError } from './errors.js'
@@ -638,7 +639,41 @@ export async function attachOrderProof({ orderId, file }) {
     await fs.unlink(proofAbsolutePath(previousKey)).catch(() => {})
   }
 
-  return proof
+  await analyzeAndAnnotateOrderProof({ orderId }).catch(() => null)
+
+  return prisma.orderPaymentProof.findUnique({ where: { orderId } }) ?? proof
+}
+
+export async function analyzeAndAnnotateOrderProof({ orderId }) {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { proof: true },
+  })
+
+  if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
+  if (!order.proof) throw ApiError.unprocessable('Pesanan ini belum memiliki bukti pembayaran.')
+
+  const absPath = proofAbsolutePath(order.proof.storageKey)
+  const buffer = await fs.readFile(absPath).catch(() => null)
+  if (!buffer || buffer.length === 0) return null
+
+  const mime = order.proof.mimeType || 'image/jpeg'
+  const base64DataUrl = `data:${mime};base64,${buffer.toString('base64')}`
+
+  const analysis = await analyzePaymentProof({
+    base64DataUrl,
+    expectedAmount: order.totalAmount,
+    orderNumber: order.orderNumber,
+  })
+
+  if (!analysis?.noteText) return null
+
+  await prisma.orderPaymentProof.update({
+    where: { orderId },
+    data: { note: analysis.noteText },
+  })
+
+  return analysis
 }
 
 export async function verifyOrderProof({ orderId, decision, note, actor }) {
@@ -664,7 +699,7 @@ export async function verifyOrderProof({ orderId, decision, note, actor }) {
         verificationStatus: decision,
         verifiedAt: now,
         verifiedById: actor.user.id,
-        note: cleanText(note, 300),
+        note: cleanText(note, 300) ?? order.proof.note,
       },
     })
 

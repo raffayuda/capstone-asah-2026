@@ -7,7 +7,7 @@ import multer from 'multer'
 
 import { env } from '../config/env.js'
 import { getDemandForecasting } from './analytics-service.js'
-import { isAiEnabled } from './ai/settings.js'
+import { describeWaterPhoto } from './ai/vision.js'
 import { ApiError } from './errors.js'
 import { prisma } from './prisma.js'
 import { effectiveUploadLimit, resolveStorageDir } from './storage-path.js'
@@ -166,45 +166,7 @@ function evaluatePermenkesFallback({ ph, tdsPpm, turbidityNtu, filterUsageRatio 
 }
 
 async function describeWaterPhotoWithVision({ base64DataUrl, ph, tdsPpm }) {
-  if (!isAiEnabled() || !base64DataUrl) return null
-
-  try {
-    const prompt =
-      'Anda asisten inspeksi visual depot air minum. Nilai kejernihan visual dari foto sampel air atau katrid filter ini saja (JANGAN mengklaim nilai pH/TDS/bakteri dari foto). ' +
-      `Data alat ukur petugas: pH=${ph ?? 'tidak diukur'}, TDS=${tdsPpm ?? 'tidak diukur'} ppm. ` +
-      'Jawab singkat 1-2 kalimat bahasa Indonesia mengenai kejernihan, warna, atau adanya endapan/kotoran yang terlihat.'
-
-    const response = await axios.post(
-      `${env.OPENROUTER_BASE_URL.replace(/\/$/, '')}/chat/completions`,
-      {
-        model: env.OPENROUTER_MODEL || 'openrouter/auto',
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: base64DataUrl } },
-            ],
-          },
-        ],
-        max_tokens: 180,
-        temperature: 0.2,
-      },
-      {
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-        },
-        timeout: 8000,
-      },
-    )
-
-    const text = response.data?.choices?.[0]?.message?.content
-    return typeof text === 'string' && text.trim() ? text.trim().slice(0, 500) : null
-  } catch {
-    return null
-  }
+  return describeWaterPhoto({ base64DataUrl, ph, tdsPpm })
 }
 
 export async function getWaterQualityOverview() {

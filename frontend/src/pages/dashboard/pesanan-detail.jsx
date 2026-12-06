@@ -179,6 +179,23 @@ export function PesananDetail() {
     }
   }
 
+  async function handleAnalyzeProof() {
+    setBusy('analyze')
+    try {
+      const response = await api.post(`${endpoints.orders}/${id}/proof/analyze`)
+      if (response?.data?.analysis?.noteText) {
+        toast.success('Analisis Vision AI selesai.')
+      } else {
+        toast.info('Vision AI belum tersedia atau gambar belum dapat terbaca.')
+      }
+      await resource.reload()
+    } catch (caught) {
+      toast.error(caught?.message || 'Gagal menganalisis bukti pembayaran dengan Vision AI.')
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function handleGenerateQris() {
     setBusy('qris')
     try {
@@ -701,10 +718,39 @@ export function PesananDetail() {
                   </a>
 
                   {order.proof.note ? (
-                    <p className="text-[11px] leading-5 text-muted">
-                      Catatan: {order.proof.note}
-                    </p>
+                    <div
+                      className={cn(
+                        'border px-3 py-2 text-[11px] leading-5',
+                        order.proof.note.includes('COCOK')
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : order.proof.note.includes('BUKAN STRUK') || order.proof.note.includes('NOMINAL BEDA')
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-line bg-paper text-muted',
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        {order.proof.note.startsWith('[Vision AI') ? (
+                          <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+                        ) : null}
+                        {order.proof.note.startsWith('[Vision AI') ? 'Hasil Vision AI' : 'Catatan'}
+                      </span>
+                      <p className="mt-0.5">{order.proof.note}</p>
+                    </div>
                   ) : null}
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="w-full text-[11px]"
+                    onClick={handleAnalyzeProof}
+                    loading={busy === 'analyze'}
+                  >
+                    <Sparkles aria-hidden="true" />
+                    {order.proof.note?.startsWith('[Vision AI')
+                      ? 'Analisis ulang dengan Vision AI'
+                      : 'Pindai bukti dengan Vision AI'}
+                  </Button>
 
                   {needsProofDecision ? (
                     <div className="space-y-2 border-t border-line pt-3">

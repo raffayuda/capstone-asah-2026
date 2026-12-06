@@ -5,9 +5,10 @@ import path from 'node:path'
 import { env } from '../../config/env.js'
 import { classifyMessage } from '../ai/classifier.js'
 import { respondToMessage } from '../ai/chat.js'
-import { loadKnowledgeBase } from '../ai/knowledge.js'
+import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
 import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { ApiError } from '../errors.js'
+import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
 import { prisma } from '../prisma.js'
 import { loadQrisBuffer } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
@@ -216,6 +217,8 @@ async function attachTelegramProof({ orderId, fileName, mimeType, buffer }) {
       },
     })
   })
+
+  return analyzeAndAnnotateOrderProof({ orderId }).catch(() => null)
 }
 
 async function downloadInboundMedia(message) {
@@ -466,7 +469,7 @@ export async function handleTelegramUpdate(update) {
   if (attachment) {
     const proofOrder = await findActiveOrderForProof(customer)
     if (proofOrder) {
-      await attachTelegramProof({
+      const visionAnalysis = await attachTelegramProof({
         orderId: proofOrder.id,
         fileName: attachment.fileName,
         mimeType: attachment.mimeType,
@@ -478,7 +481,12 @@ export async function handleTelegramUpdate(update) {
       })
 
       if (isTelegramEnabled()) {
-        const reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk antrean verifikasi petugas depot. 🙏`
+        let reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk antrean verifikasi petugas depot. 🙏`
+        if (visionAnalysis?.matchStatus === 'BUKAN_STRUK') {
+          reply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun sistem mendeteksi foto kemungkinan bukan bukti transfer/QRIS. Jika salah kirim, silakan kirim ulang foto struk transfer yang jelas ya kak agar dapat diverifikasi petugas. 🙏`
+        } else if (visionAnalysis?.detectedAmount) {
+          reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima (Vision AI terbaca ${formatRupiah(visionAnalysis.detectedAmount)}) dan masuk antrean verifikasi petugas depot. 🙏`
+        }
         await sendTelegramMessage({ chatId, text: reply }).catch(() => {})
         await prisma.telegramMessage.create({
           data: {

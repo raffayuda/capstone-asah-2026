@@ -39,6 +39,7 @@ const schema = z.object({
   OPENROUTER_API_KEY: z.string().optional(),
   OPENROUTER_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
   OPENROUTER_MODEL: z.string().default('openrouter/auto'),
+  OPENROUTER_VISION_MODEL: z.string().optional(),
   OPENROUTER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.3),
   OPENROUTER_MAX_TOKENS: z.coerce.number().int().positive().max(8000).default(600),
   OPENROUTER_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
