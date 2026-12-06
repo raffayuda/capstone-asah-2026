@@ -10,7 +10,7 @@ import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { ApiError } from '../errors.js'
 import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
 import { prisma } from '../prisma.js'
-import { loadQrisBuffer } from '../qris.js'
+import { getQrisMerchantName, loadQrisAsset } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { proofAbsolutePath } from '../upload.js'
@@ -644,6 +644,16 @@ export async function handleTelegramUpdate(update) {
     })
   }
 
+  const isQrisDirectlyAsked =
+    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
+    !(intent === 'pemesanan' && !order)
+  const shouldAttachQris = Boolean(order?.paymentMethod === 'NON_TUNAI') || isQrisDirectlyAsked
+  const qrisAsset = shouldAttachQris ? await loadQrisAsset() : null
+  const qrisBuffer = qrisAsset?.buffer ?? null
+  const qrisMerchantName =
+    qrisAsset?.merchantName ||
+    (order?.paymentMethod === 'NON_TUNAI' ? await getQrisMerchantName() : 'RAFFA NAGOK')
+
   if (order?.orderNumber && (env.TELEGRAM_REPLY_MODE === 'ai' || !reply.includes(order.orderNumber))) {
     const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
     const trackingUrl = order.accessToken
@@ -654,7 +664,7 @@ export async function handleTelegramUpdate(update) {
       footer += `\nPerkiraan waktu pengantaran: ±${order.estimatedDeliveryMinutes} menit.`
     }
     if (order.paymentMethod === 'NON_TUNAI') {
-      footer += `\n📌 QRIS (A/N: RAFFA NAGOK) terlampir di atas. Setelah transfer, kirim langsung foto bukti transfer ke chat ini.`
+      footer += `\n📌 QRIS (A/N: ${qrisMerchantName}) terlampir di atas. Setelah transfer, kirim langsung foto bukti transfer ke chat ini.`
     }
     if (trackingUrl) {
       footer += `\nLacak status: ${trackingUrl}`
@@ -662,19 +672,16 @@ export async function handleTelegramUpdate(update) {
     reply = `${reply}${footer}`
   }
 
-  const isQrisDirectlyAsked =
-    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
-    !(intent === 'pemesanan' && !order)
-  const shouldAttachQris = Boolean(order?.paymentMethod === 'NON_TUNAI') || isQrisDirectlyAsked
-  const qrisBuffer = shouldAttachQris ? loadQrisBuffer() : null
-
   try {
     if (qrisBuffer) {
+      const qrisFileName = qrisAsset?.fileName || 'qris.png'
+      const qrisMimeType = qrisAsset?.mimeType || 'image/png'
       if (reply.length <= 1024) {
         await sendTelegramPhoto({
           chatId,
           photoBuffer: qrisBuffer,
-          fileName: 'qris.png',
+          fileName: qrisFileName,
+          mimeType: qrisMimeType,
           caption: reply,
           replyMarkup,
         })
@@ -682,8 +689,9 @@ export async function handleTelegramUpdate(update) {
         await sendTelegramPhoto({
           chatId,
           photoBuffer: qrisBuffer,
-          fileName: 'qris.png',
-          caption: 'Barcode QRIS Depot Air Minum Tirta Mandiri (A/N: RAFFA NAGOK)',
+          fileName: qrisFileName,
+          mimeType: qrisMimeType,
+          caption: `Barcode QRIS Depot Air Minum Tirta Mandiri (A/N: ${qrisMerchantName})`,
         })
         await sendTelegramMessage({ chatId, text: reply, replyMarkup })
       }

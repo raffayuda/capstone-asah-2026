@@ -138,6 +138,9 @@ export function PesananStatus() {
   const order = orderResource.data?.data ?? null
   const depot = profile.data?.data ?? null
   const qrisEnabled = orderConfig.data?.data?.qrisEnabled ?? false
+  const qrisMerchantName = orderConfig.data?.data?.qrisMerchantName || 'RAFFA NAGOK'
+  const qrisVersion = orderConfig.data?.data?.qrisVersion
+  const qrisSrc = `${mediaUrl(endpoints.publicQris)}${qrisVersion ? `?v=${qrisVersion}` : ''}`
   const pendingPayment = order?.payments?.find((payment) => payment.status === 'PENDING') ?? null
   const paymentSettled = order?.paymentStatus === 'LUNAS'
 
@@ -548,12 +551,17 @@ export function PesananStatus() {
 
                         <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-white p-3">
                           <img
-                            src="/qris.png"
-                            alt="QRIS Depot Air Minum"
+                            src={qrisSrc}
+                            alt={`QRIS Depot Air Minum (A/N ${qrisMerchantName})`}
+                            onError={(event) => {
+                              if (event.currentTarget.dataset.fallbackApplied) return
+                              event.currentTarget.dataset.fallbackApplied = '1'
+                              event.currentTarget.src = '/qris.png'
+                            }}
                             className="max-w-[210px] w-full h-auto rounded object-contain"
                           />
                           <p className="mt-2 text-center text-xs font-bold text-ink">
-                            A/N: RAFFA NAGOK
+                            A/N: {qrisMerchantName}
                           </p>
                           <p className="mt-0.5 text-center text-[10.5px] text-muted">
                             Scan menggunakan m-banking atau e-wallet (BCA, Mandiri, BRI, GoPay, OVO, DANA, dll).

@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js'
+import { getPublicQrisImageUrl, normalizeQrisMerchantName } from '../qris.js'
 import { ApiError } from '../errors.js'
 import { classifyMessage } from './classifier.js'
 import { buildKnowledgeContext, loadKnowledgeBase } from './knowledge.js'
@@ -84,6 +85,14 @@ export async function respondToMessage({
   const allowOrderCreation = agentInput.allowOrderCreation ?? true
   const tools = getAgentTools({ allowOrderCreation })
 
+  const qrisMerchantName = normalizeQrisMerchantName(knowledge.profile?.qrisMerchantName)
+  const qrisVersion = knowledge.profile?.qrisUpdatedAt
+    ? new Date(knowledge.profile.qrisUpdatedAt).getTime()
+    : null
+  const qrisImageUrl = getPublicQrisImageUrl({
+    version: Number.isFinite(qrisVersion) ? qrisVersion : null,
+  })
+
   const basePrompt = settings.systemPrompt || 'Kamu adalah asisten resmi Depot Air Minum Tirta Mandiri yang ramah dan solutif.'
   const systemInstruction = [
     basePrompt,
@@ -104,8 +113,8 @@ export async function respondToMessage({
     '  * JANGAN mengulang pertanyaan yang sudah dijawab.',
     '  * JANGAN mengucapkan terima kasih seolah pesanan sudah selesai tercatat sebelum `create_order_draft` berhasil dipanggil.',
     '- JIKA PELANGGAN MEMILIH ATAU BERTANYA NON-TUNAI / QRIS:',
-    '  * Jelaskan bahwa depot menerima QRIS atas nama RAFFA NAGOK.',
-    '  * Berikan tautan langsung untuk melihat barcode QRIS: ' + (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '') + '/qris.png',
+    `  * Jelaskan bahwa depot menerima QRIS atas nama ${qrisMerchantName}.`,
+    `  * Berikan tautan langsung untuk melihat barcode QRIS: ${qrisImageUrl}`,
     '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat ini.',
   ].join('\n')
 

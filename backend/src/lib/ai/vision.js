@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import { env } from '../../config/env.js'
+import { getQrisMerchantName } from '../qris.js'
 import { formatRupiah } from './knowledge.js'
 import { isAiEnabled } from './settings.js'
 
@@ -157,8 +158,9 @@ export async function analyzePaymentProof({
   base64DataUrl,
   expectedAmount = null,
   orderNumber = null,
-  expectedRecipient = 'RAFFA NAGOK',
+  expectedRecipient = null,
 }) {
+  const targetRecipient = expectedRecipient || (await getQrisMerchantName())
   const prompt = [
     'Anda adalah asisten OCR verifikasi pembayaran untuk Depot Air Minum Tirta Mandiri.',
     'Periksa gambar yang diunggah pelanggan dan ekstrak data struk/bukti transfer/QRIS jika ada.',
@@ -225,9 +227,13 @@ export async function analyzePaymentProof({
       parts.push('Nominal transfer belum terbaca jelas')
     }
     if (recipientName) {
-      const recipientMatched = expectedRecipient
-        ? recipientName.toUpperCase().includes(expectedRecipient.split(' ')[0])
-        : false
+      const upperRecipient = recipientName.toUpperCase()
+      const upperExpected = String(targetRecipient ?? '').trim().toUpperCase()
+      const firstToken = upperExpected.split(/\s+/)[0] || ''
+      const recipientMatched =
+        Boolean(upperExpected) &&
+        (upperRecipient.includes(upperExpected) ||
+          (firstToken.length >= 3 && upperRecipient.includes(firstToken)))
       parts.push(`Penerima: ${recipientName}${recipientMatched ? ' ✓' : ''}`)
     }
     if (channel) parts.push(`Via: ${channel}`)

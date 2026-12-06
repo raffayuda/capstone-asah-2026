@@ -21,6 +21,12 @@ import {
   repeatOrder,
 } from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
+import {
+  DEPOT_PROFILE_SELECT,
+  getQrisPublicMeta,
+  loadQrisAsset,
+  serializeDepotProfile,
+} from '../lib/qris.js'
 import { handleSumopodEvent, startOrderPayment } from '../lib/payments/order-payments.js'
 import { isSumopodConfigured, verifySumopodWebhook } from '../lib/payments/sumopod.js'
 import { rateLimit } from '../lib/rate-limit.js'
@@ -121,14 +127,17 @@ router.get(
 router.get(
   '/depot-profile',
   asyncHandler(async (req, res) => {
-    const profile = await prisma.depotProfile.findUnique({ where: { id: 'depot' } })
+    const profile = await prisma.depotProfile.findUnique({
+      where: { id: 'depot' },
+      select: DEPOT_PROFILE_SELECT,
+    })
 
     if (!profile || !profile.isPublishedOnWebsite) {
       res.json({ data: null })
       return
     }
 
-    res.json({ data: profile })
+    res.json({ data: serializeDepotProfile(profile) })
   }),
 )
 
@@ -151,6 +160,7 @@ router.get(
 router.get(
   '/order-config',
   asyncHandler(async (req, res) => {
+    const qrisMeta = await getQrisPublicMeta()
     res.json({
       data: {
         deliveryFee: env.ORDER_DELIVERY_FEE,
@@ -159,6 +169,9 @@ router.get(
         paymentMethods: ['TUNAI', 'NON_TUNAI'],
         qrisEnabled: isSumopodConfigured(),
         paymentProvider: 'SUMOPOD',
+        qrisMerchantName: qrisMeta.qrisMerchantName,
+        qrisVersion: qrisMeta.qrisVersion,
+        hasCustomQris: qrisMeta.hasCustomQris,
       },
     })
   }),
@@ -167,13 +180,13 @@ router.get(
 router.get(
   '/qris.png',
   asyncHandler(async (req, res) => {
-    const qrisPath = path.resolve('storage/qris.png')
-    if (!fs.existsSync(qrisPath)) {
+    const asset = await loadQrisAsset()
+    if (!asset?.buffer) {
       throw ApiError.notFound('QRIS statis belum diunggah.')
     }
-    res.setHeader('Content-Type', 'image/png')
-    res.setHeader('Cache-Control', 'public, max-age=86400')
-    res.sendFile(qrisPath)
+    res.setHeader('Content-Type', asset.mimeType)
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate')
+    res.send(asset.buffer)
   }),
 )
 

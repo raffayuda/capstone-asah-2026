@@ -81,6 +81,7 @@ export async function sendTelegramPhoto({
   chatId,
   photoBuffer,
   fileName = 'qris.png',
+  mimeType = 'image/png',
   caption,
   replyMarkup,
 }) {
@@ -89,7 +90,7 @@ export async function sendTelegramPhoto({
 
   const formData = new FormData()
   formData.append('chat_id', String(chatId))
-  formData.append('photo', new Blob([photoBuffer], { type: 'image/png' }), fileName)
+  formData.append('photo', new Blob([photoBuffer], { type: mimeType }), fileName)
   if (caption) {
     formData.append('caption', String(caption).slice(0, 1024))
   }

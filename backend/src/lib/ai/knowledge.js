@@ -1,4 +1,5 @@
 import { prisma } from '../prisma.js'
+import { DEPOT_PROFILE_SELECT, normalizeQrisMerchantName } from '../qris.js'
 
 /**
  * Knowledge base untuk chatbot: sumbernya HANYA data resmi yang tersimpan di
@@ -58,7 +59,7 @@ export function formatOpeningHours(openingHours) {
 
 export async function loadKnowledgeBase() {
   const [profile, products, faqs, latestWaterCheck] = await Promise.all([
-    prisma.depotProfile.findUnique({ where: { id: 'depot' } }),
+    prisma.depotProfile.findUnique({ where: { id: 'depot' }, select: DEPOT_PROFILE_SELECT }),
     prisma.product.findMany({
       where: { isActive: true },
       select: { name: true, description: true, price: true },
@@ -113,6 +114,7 @@ export function buildKnowledgeContext({ label, message, knowledge }) {
   profileLines.push(`WhatsApp: ${profile?.whatsapp?.trim() || 'belum diisi pemilik depot'}`)
   profileLines.push(`Email: ${profile?.email?.trim() || 'belum diisi pemilik depot'}`)
   profileLines.push(`Instagram: ${profile?.instagram?.trim() || 'belum diisi pemilik depot'}`)
+  profileLines.push(`QRIS Non-Tunai: A/N ${normalizeQrisMerchantName(profile?.qrisMerchantName)}`)
   sections.push(`PROFIL DEPOT\n${profileLines.join('\n')}`)
   sources.push('profil depot')
 

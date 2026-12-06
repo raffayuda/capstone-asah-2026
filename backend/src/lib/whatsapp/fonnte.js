@@ -29,6 +29,7 @@ export async function sendWhatsappMessage({
   url = null,
   fileBuffer = null,
   fileName = 'qris.png',
+  mimeType = 'image/png',
   inboxId = null,
   typing = false,
 }) {
@@ -69,7 +70,7 @@ export async function sendWhatsappMessage({
       formData.append('message', String(message).slice(0, 4000))
       formData.append('typing', String(Boolean(typing)))
       if (parsedInboxId) formData.append('inboxid', String(parsedInboxId))
-      formData.append('file', new Blob([fileBuffer], { type: 'image/png' }), fileName)
+      formData.append('file', new Blob([fileBuffer], { type: mimeType }), fileName)
       requestBody = formData
     } else {
       const payload = {

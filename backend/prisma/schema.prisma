@@ -154,7 +154,7 @@ model PaymentProof {
 }
 
 model DepotProfile {
-  id                   String   @id @default("depot")
+  id                   String    @id @default("depot")
   name                 String
   tagline              String?
   description          String?
@@ -164,8 +164,11 @@ model DepotProfile {
   email                String?
   instagram            String?
   openingHours         Json?
-  isPublishedOnWebsite Boolean  @default(true)
-  updatedAt            DateTime @updatedAt
+  qrisImageDataUrl     String?
+  qrisMerchantName     String?
+  qrisUpdatedAt        DateTime?
+  isPublishedOnWebsite Boolean   @default(true)
+  updatedAt            DateTime  @updatedAt
   updatedById          String?
 }
 

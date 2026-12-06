@@ -2,6 +2,7 @@ import { env } from '../../config/env.js'
 import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { createOrder, normalizePhone } from '../orders-service.js'
 import { prisma } from '../prisma.js'
+import { DEPOT_PROFILE_SELECT, normalizeQrisMerchantName } from '../qris.js'
 import { getWaterQualityOverview } from '../water-quality-service.js'
 
 function parseArgs(rawArgs) {
@@ -136,7 +137,7 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
   try {
     if (name === 'get_depot_catalog') {
       const [profile, products] = await Promise.all([
-        prisma.depotProfile.findUnique({ where: { id: 'depot' } }),
+        prisma.depotProfile.findUnique({ where: { id: 'depot' }, select: DEPOT_PROFILE_SELECT }),
         prisma.product.findMany({
           where: { isActive: true },
           select: { id: true, name: true, description: true, price: true },
@@ -153,6 +154,7 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
               phone: profile.phone,
               whatsapp: profile.whatsapp,
               openingHours: profile.openingHours,
+              qrisMerchantName: normalizeQrisMerchantName(profile.qrisMerchantName),
             }
           : null,
         deliveryFee: env.ORDER_DELIVERY_FEE,

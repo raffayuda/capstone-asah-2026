@@ -303,4 +303,72 @@ describe('Delivery ETA, Water Quality, & Telegram Bot', () => {
       .send({ action: 'BACKWASH' })
       .expect(200)
   })
+
+  test('Owner dapat mengganti, menyajikan, dan mereset foto QRIS & nama A/N', async () => {
+    const previous = await prisma.depotProfile.findUnique({ where: { id: 'depot' } })
+    if (!previous) {
+      await prisma.depotProfile.create({
+        data: { id: 'depot', name: 'Depot Air Minum Test', isPublishedOnWebsite: true },
+      })
+    }
+
+    try {
+      // File teks yang menyamar sebagai PNG harus ditolak oleh validasi magic bytes
+      await ownerAgent
+        .post('/api/depot-profile/qris')
+        .attach('qris', Buffer.from('not-a-real-png-content'), {
+          filename: 'fake.png',
+          contentType: 'image/png',
+        })
+        .expect(422)
+
+      // Unggah PNG asli + nama merchant QRIS baru
+      const uploadRes = await ownerAgent
+        .post('/api/depot-profile/qris')
+        .field('qrisMerchantName', 'TIRTA MANDIRI BARU')
+        .attach('qris', ONE_PIXEL_PNG, { filename: 'custom-qris.png', contentType: 'image/png' })
+        .expect(200)
+
+      assert.equal(uploadRes.body.data.hasCustomQris, true)
+      assert.equal(uploadRes.body.data.qrisMerchantName, 'TIRTA MANDIRI BARU')
+      assert.equal('qrisImageDataUrl' in uploadRes.body.data, false)
+
+      // Endpoint publik menyajikan gambar QRIS baru dari database
+      const qrisImgRes = await request(app).get('/api/public/qris.png').expect(200)
+      assert.equal(qrisImgRes.headers['content-type'], 'image/png')
+      assert.ok(Buffer.compare(qrisImgRes.body, ONE_PIXEL_PNG) === 0)
+
+      const cfgRes = await request(app).get('/api/public/order-config').expect(200)
+      assert.equal(cfgRes.body.data.qrisMerchantName, 'TIRTA MANDIRI BARU')
+      assert.equal(cfgRes.body.data.hasCustomQris, true)
+      assert.ok(cfgRes.body.data.qrisVersion)
+
+      // GET /depot-profile tidak boleh membocorkan string base64 raksasa
+      const profRes = await ownerAgent.get('/api/depot-profile').expect(200)
+      assert.equal(profRes.body.data.hasCustomQris, true)
+      assert.equal('qrisImageDataUrl' in profRes.body.data, false)
+
+      // Reset ke QRIS default
+      const resetRes = await ownerAgent.delete('/api/depot-profile/qris').expect(200)
+      assert.equal(resetRes.body.data.hasCustomQris, false)
+      assert.equal(resetRes.body.data.qrisMerchantName, 'RAFFA NAGOK')
+
+      // Endpoint publik kembali menyajikan QRIS default disk (bukan pixel uji lagi)
+      const defaultImgRes = await request(app).get('/api/public/qris.png').expect(200)
+      assert.ok(Buffer.compare(defaultImgRes.body, ONE_PIXEL_PNG) !== 0)
+    } finally {
+      if (previous) {
+        await prisma.depotProfile.update({
+          where: { id: 'depot' },
+          data: {
+            qrisImageDataUrl: previous.qrisImageDataUrl ?? null,
+            qrisMerchantName: previous.qrisMerchantName ?? null,
+            qrisUpdatedAt: previous.qrisUpdatedAt ?? null,
+          },
+        })
+      } else {
+        await prisma.depotProfile.deleteMany({ where: { id: 'depot' } })
+      }
+    }
+  })
 })

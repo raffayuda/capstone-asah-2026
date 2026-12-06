@@ -11,7 +11,7 @@ import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
 import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
 import { prisma } from '../prisma.js'
-import { loadQrisBuffer } from '../qris.js'
+import { getPublicQrisImageUrl, getQrisMerchantName, loadQrisAsset } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
 import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
@@ -787,14 +787,32 @@ export async function handleInboundMessage(payload) {
     }
   }
 
+  // Otomatis lampirkan foto QRIS jika pesanan diset NON_TUNAI atau user minta QRIS di luar draf gagal.
+  const isQrisAskedByCustomer =
+    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
+    !(intent === 'pemesanan' && !order)
+  const isOrderNonTunai = Boolean(order && order.paymentMethod === 'NON_TUNAI')
+  const shouldAttachQris = isQrisAskedByCustomer || isOrderNonTunai
+  const qrisAsset = shouldAttachQris ? await loadQrisAsset() : null
+  const qrisBuffer = qrisAsset?.buffer ?? null
+  const qrisMerchantName =
+    qrisAsset?.merchantName ||
+    (isOrderNonTunai ? await getQrisMerchantName() : 'RAFFA NAGOK')
+
   // Hanya tempelkan nomor nota jika order benar-benar sudah ada dan tercatat lengkap di database
   if (order && order.orderNumber && env.WA_REPLY_MODE === 'ai' && isOrderReadyToCreate(order, contactName)) {
     const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
     const trackingUrl = order.accessToken ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}` : null
     let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`
     if (order.paymentMethod === 'NON_TUNAI') {
-      const qrisLink = trackingUrl || `${clientOrigin}/qris.png`
-      footer += `\n\n📌 Barcode QRIS (A/N: RAFFA NAGOK) dapat dilihat di sini:\n${qrisLink}\n\nSetelah transfer, foto bukti transfer bisa langsung dikirim ke chat ini. 🙏`
+      const qrisVersion = qrisAsset?.updatedAt ? new Date(qrisAsset.updatedAt).getTime() : null
+      const qrisLink =
+        trackingUrl ||
+        getPublicQrisImageUrl({
+          origin: clientOrigin,
+          version: Number.isFinite(qrisVersion) ? qrisVersion : null,
+        })
+      footer += `\n\n📌 Barcode QRIS (A/N: ${qrisMerchantName}) dapat dilihat di sini:\n${qrisLink}\n\nSetelah transfer, foto bukti transfer bisa langsung dikirim ke chat ini. 🙏`
     } else {
       footer += ` Petugas depot akan mengonfirmasi detail dan totalnya.`
     }
@@ -803,24 +821,13 @@ export async function handleInboundMessage(payload) {
 
   rememberSentBody(sender, reply)
 
-  // Otomatis lampirkan foto QRIS jika pesanan diset NON_TUNAI atau user minta QRIS di luar draf gagal.
-  const isQrisAskedByCustomer =
-    /\b(qris|barcode|rekening|minta\s+qris|kirim\s+qris|lihat\s+qris)\b/i.test(body ?? '') &&
-    !(intent === 'pemesanan' && !order)
-  const isOrderNonTunai = Boolean(order && order.paymentMethod === 'NON_TUNAI')
-  const shouldAttachQris = isQrisAskedByCustomer || isOrderNonTunai
-
-  let qrisBuffer = null
-  if (shouldAttachQris) {
-    qrisBuffer = loadQrisBuffer()
-  }
-
   try {
     await sendWhatsappMessage({
       target: sender,
       message: reply,
       fileBuffer: qrisBuffer,
-      fileName: 'qris.png',
+      fileName: qrisAsset?.fileName || 'qris.png',
+      mimeType: qrisAsset?.mimeType || 'image/png',
       inboxId: payload?.inboxid ?? null,
     })
 

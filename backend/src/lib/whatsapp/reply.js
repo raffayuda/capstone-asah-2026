@@ -1,5 +1,6 @@
 import { env } from '../../config/env.js'
 import { formatOpeningHours, formatRupiah } from '../ai/knowledge.js'
+import { getPublicQrisImageUrl, normalizeQrisMerchantName } from '../qris.js'
 
 function getTrackingUrl(order) {
   if (!order?.orderNumber || !order?.accessToken) return null
@@ -7,9 +8,9 @@ function getTrackingUrl(order) {
   return `${base}/pesanan/${order.orderNumber}?token=${order.accessToken}`
 }
 
-function getQrisImageUrl() {
-  const base = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
-  return `${base}/qris.png`
+function getQrisImageUrl(profile) {
+  const version = profile?.qrisUpdatedAt ? new Date(profile.qrisUpdatedAt).getTime() : null
+  return getPublicQrisImageUrl({ version: Number.isFinite(version) ? version : null })
 }
 
 /**
@@ -124,12 +125,13 @@ export function buildRuleBasedReply({
           )
         } else if (order.paymentMethod === 'NON_TUNAI') {
           const trackUrl = getTrackingUrl(order)
+          const merchantName = normalizeQrisMerchantName(profile?.qrisMerchantName)
           lines.push(
             '',
-            'Kode QRIS (A/N: RAFFA NAGOK):',
+            `Kode QRIS (A/N: ${merchantName}):`,
             trackUrl
               ? `Silakan scan barcode QRIS atau buka rincian pesanan di sini:\n${trackUrl}`
-              : `Barcode QRIS dapat dilihat di sini:\n${getQrisImageUrl()}`,
+              : `Barcode QRIS dapat dilihat di sini:\n${getQrisImageUrl(profile)}`,
             '',
             `Setelah transfer, silakan kirimkan foto bukti transfer ke chat ${chatChannelLabel} ini agar otomatis masuk ke sistem depot. 🙏`,
           )
@@ -211,7 +213,7 @@ export function buildRuleBasedReply({
           '3. Mau diantar (sertakan alamat lengkap) atau diambil langsung di depot?',
           '4. Pembayaran mau Tunai / COD atau Non-Tunai (QRIS / Transfer)?',
           '',
-          `Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N RAFFA NAGOK) akan otomatis kami kirimkan ke chat ${chatChannelLabel} ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏`,
+          `Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N ${normalizeQrisMerchantName(profile?.qrisMerchantName)}) akan otomatis kami kirimkan ke chat ${chatChannelLabel} ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏`,
         )
       }
       break

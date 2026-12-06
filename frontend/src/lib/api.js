@@ -184,6 +184,8 @@ export const endpoints = {
   reportsExport: '/reports/export',
   reportsAiInsights: '/reports/ai-insights',
   depotProfile: '/depot-profile',
+  depotProfileQris: '/depot-profile/qris',
+  publicQris: '/public/qris.png',
   faqs: '/faq',
   users: '/users',
   health: '/health',
