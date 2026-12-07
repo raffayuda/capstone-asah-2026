@@ -11,7 +11,7 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
 | **Backend REST API & AI** | `cd backend && npm test` | **67 / 67 Lulus (0 gagal, 0 skip)** — 18 suite (`197,2 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, Vision AI, ML Proxy |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`7,68 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`), preprocessing & threshold |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`4,99 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision SVM RBF 100% pada 73 foto uji`), preprocessing & threshold |
 | **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,32 dtk`)** — `2.209` modul | Kompilasi Vite + React 19 + Tailwind tanpa error |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
@@ -167,7 +167,7 @@ tests\test_api.py ..............                                         [ 58%]
 tests\test_depot_ml.py ...                                               [ 70%]
 tests\test_model_service.py .......                                      [100%]
 
-============================= 24 passed in 7.68s ==============================
+============================= 24 passed in 4.99s ==============================
 ```
 
 ### Frontend Web Build (`vite build`)
