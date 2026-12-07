@@ -1,136 +1,83 @@
-# Alur Pesanan dan Transaksi
+# Alur Pemesanan Pelanggan, Pembayaran QRIS, & Prediksi ETA
 
-Dokumen ini menjelaskan bagaimana pesanan dari halaman publik, WhatsApp, dan
-langganan diproses sampai menjadi transaksi keuangan.
+Dokumen ini merangkum siklus hidup lengkap pesanan di **Depot Air Minum Tirta Mandiri**, dari masuknya pesanan hingga selesai menjadi transaksi keuangan resmi.
 
-## 1. Prinsip
+---
 
-| Objek | Arti | Sumber |
+## 1. Sumber Masuk Pesanan (Omnichannel)
+
+Semua saluran bermuara pada model `Order` yang sama di PostgreSQL:
+
+| Sumber | Cara Masuk | Keterangan |
 |---|---|---|
-| **Pesanan** | Permintaan pelanggan yang belum tentu menjadi penjualan | Web, WhatsApp, manual, langganan |
-| **Transaksi** | Penjualan yang benar-benar terjadi dan masuk laporan | Dibuat saat pesanan diselesaikan |
+| **Web Publik** (`/pesan`) | Pelanggan mengisi keranjang, tipe antar (`PICKUP`/`DELIVERY`), & metode bayar via `POST /api/public/orders` | Menghasilkan `orderNumber` + `accessToken` untuk halaman status `/pesanan-status` |
+| **Bot Telegram** (`/api/telegram/webhook`) | Chat ke bot Telegram Depot (mode `rules` atau `ai` LangGraph `create_order_draft`) | Mendukung pengiriman gambar QRIS otomatis + unggah foto bukti bayar langsung di chat |
+| **Bot WhatsApp** (`/api/whatsapp/webhook`) | Pesan masuk dari Fonnte diuraikan (`order-parser.js` atau `create_order_draft`) | Membuat draf `WhatsappOrder` / `Order` otomatis + dukungan *human handover* ke admin |
+| **Kasir / Admin** | Input manual dari dashboard `Pesanan` atau `Transaksi Baru` | Untuk pesanan telepon atau pembelian di tempat |
+| **Langganan Berkala** | Jadwal berulang (`Subscription`, interval 1–90 hari) | Dijalankan staff/owner melalui `POST /api/subscriptions/:id/run` |
 
-Pesanan **tidak pernah** langsung membuat transaksi. Pemisahan ini menjaga agar
-laporan pemasukan tidak terisi sebelum barang diterima, dan agar pembatalan
-pesanan tidak mengotori laporan.
+---
 
-## 2. Status pesanan
+## 2. Estimasi Waktu Pengantaran (ML Delivery ETA)
 
+Untuk pesanan `DELIVERY`:
+1. Frontend atau Agen LangGraph memanggil `POST /api/public/delivery-eta` (atau tool `estimate_delivery_eta`) dengan parameter jarak (`distanceKm`), kondisi cuaca (`Clear`, `Rainy`, `Foggy`, `Windy`, `Snowy`), perkiraan waktu/lalu lintas, kendaraan, dan jumlah galon.
+2. Backend meneruskan permintaan ke layanan FastAPI **`POST /predict-delivery-eta`** yang memakai model **Ridge Regression** (MAE `6.068` menit).
+3. Apabila layanan ML eksternal belum aktif/timeout, backend otomatis memakai formula fallback deterministik berbasis jarak dan beban kuantitas agar layanan pemesanan tetap responsif.
+
+---
+
+## 3. Status Pesanan & Siklus Hidup
+
+```text
+BARU ──▶ DIKONFIRMASI ──▶ DIPROSES ──▶ SELESAI ──▶ (otomatis dibuat/ditautkan Transaction)
+ │            │              │
+ └────────────┴──────────────┴──────────▶ DIBATALKAN (mencatat reason, tidak masuk omzet)
 ```
-BARU ──> DIKONFIRMASI ──> DIPROSES ──> SELESAI
-  │            │              │
-  └────────────┴──────────────┴────> DIBATALKAN
-```
 
-| Status | Arti | Aksi berikutnya |
-|---|---|---|
-| `BARU` | Pesanan masuk, belum diperiksa | Konfirmasi atau batalkan |
-| `DIKONFIRMASI` | Stok dan jadwal sudah dicek petugas | Mulai proses |
-| `DIPROSES` | Sedang disiapkan atau diantar | Selesaikan |
-| `SELESAI` | Sudah menjadi transaksi | Lihat transaksi |
-| `DIBATALKAN` | Tidak dilanjutkan, alasan tersimpan | - |
+Setiap perubahan status:
+- Tercatat pada riwayat `OrderEvent` (aktor `CUSTOMER`, `STAFF`, atau `SYSTEM`).
+- Memicu notifikasi status keluar ke pelanggan (`src/lib/order-notify.js`) lewat Telegram (jika pesanan berasal dari Telegram atau `ORDER_NOTIFY_TELEGRAM=true`) dan/atau WhatsApp (jika `FONNTE_TOKEN` dikonfigurasi).
 
-`SELESAI` hanya dapat dicapai lewat tombol **Selesaikan dan buat transaksi**.
-Endpoint ubah status menolak `SELESAI` agar tidak ada pesanan selesai tanpa
-transaksi.
+---
 
-## 3. Status pembayaran
+## 4. Pembayaran: Tunai (COD), QRIS Statis Kustom, & Opsional SumoPod
 
-| Status | Arti |
-|---|---|
-| `BELUM_BAYAR` | Belum ada pembayaran atau bukti |
-| `MENUNGGU_VERIFIKASI` | Bukti sudah diunggah, menunggu owner |
-| `LUNAS` | Diverifikasi owner, atau dikonfirmasi petugas saat selesai |
+Pelanggan memilih `TUNAI` (bayar di tempat) atau `NON_TUNAI`:
 
-Aturan:
+1. **QRIS Statis Depot (Aktif Default):**
+   - Owner dapat mengunggah foto QRIS toko dan nama pemilik (`A/N`) lewat dashboard **Informasi Depot** (`POST /api/depot-profile/qris`) atau mereset ke bawaan (`DELETE /api/depot-profile/qris`).
+   - Gambar disimpan aman di database (`DepotProfile.qrisImageDataUrl`) dan disajikan publik melalui `GET /api/public/qris.png`.
+   - Barcode QRIS tampil otomatis di halaman `/pesan`, `/pesanan-status`, balasan chatbot LangGraph, serta dikirim langsung sebagai foto di **Bot Telegram** saat pelanggan memesan non-tunai.
+2. **Pembayaran QRIS Otomatis via SumoPod (Opsional):**
+   - Apabila `SUMOPOD_API_KEY` diisi, pelanggan atau kasir juga dapat membuat tautan bayar dinamis (`POST /api/public/orders/:orderNumber/pay` atau `POST /api/orders/:id/pay`). Webhook `payment.completed` otomatis mengubah `paymentStatus` menjadi `LUNAS`.
 
-- Pesanan **tunai** dilunasi saat pesanan diselesaikan.
-- Pesanan **non-tunai** tidak dapat diselesaikan sebelum bukti diverifikasi,
-  kecuali petugas mencentang "pembayaran sudah diterima" (uang diterima di
-  tempat).
-- Verifikasi bukti hanya dapat dilakukan role `OWNER`.
+---
 
-## 4. Alur pelanggan (tanpa akun)
+## 5. Unggah Bukti Transfer & Asisten Vision AI (OCR)
 
-1. Buka `/pesan`, pilih layanan dan jumlah.
-2. Isi nama, nomor WhatsApp, cara terima (ambil atau diantar), alamat bila
-   diantar, jadwal opsional, dan metode bayar.
-3. Kirim. Server membuat `Order` status `BARU` dengan harga dari katalog dan
-   ongkos kirim dari konfigurasi server.
-4. Pelanggan diarahkan ke `/pesanan/:orderNumber?token=...`.
-5. Bila non-tunai, pelanggan mengunggah bukti dari halaman status.
-6. Tombol **Pesan lagi** membuat pesanan baru dari item yang sama.
-7. Tombol **Aktifkan** pada langganan membuat jadwal berulang (7/14/30 hari).
+Untuk pembayaran `NON_TUNAI` via transfer/QRIS statis:
+1. Pelanggan mengunggah foto bukti transfer (JPEG/PNG/WebP, maks 5 MB) lewat halaman status `/pesanan-status` atau langsung mengirim foto di chat **Telegram** / **WhatsApp**.
+2. Di dashboard **Detail Pesanan**, staf dapat menekan tombol **Analisa Vision AI** (`POST /api/orders/:id/proof/analyze`) yang memanggil `analyzePaymentProof` (`src/lib/ai/vision.js`).
+3. Vision AI membaca nominal dan detail struk gambar untuk memberikan status bantuan:
+   - `COCOK` — nominal struk sesuai tagihan pesanan
+   - `NOMINAL_BEDA` — ada perbedaan angka antara struk dan total tagihan
+   - `BUKAN_STRUK` — gambar bukan bukti pembayaran
+   - `TIDAK_TERBACA` — foto buram atau tidak terbaca jelas
+4. **Keputusan akhir tetap di tangan manusia (`STAFF`/`OWNER`):** Vision AI hanya memberi bantuan rekomendasi; status lunas (`VERIFIED` / `REJECTED`) selalu disahkan secara eksplisit oleh petugas depot melalui `POST /api/orders/:id/proof/verify`.
 
-Tautan status memakai `accessToken` acak. Nomor pesanan saja tidak cukup untuk
-membuka data, sehingga tautan tidak bisa ditebak.
+---
 
-### Pemulihan pesanan (agar tidak hilang)
+## 6. Pesanan Ulang & Langganan
 
-Pesanan tidak hilang saat pelanggan menutup browser. Ada empat lapis
-pemulihan:
+Dari halaman status pesanan (`/pesanan-status?token=...`):
+- **Pesan Lagi:** `POST /api/public/orders/:orderNumber/repeat` menyalin item pesanan lama, namun **menghitung ulang seluruh harga dan ongkir dari katalog aktif saat ini**.
+- **Aktifkan Langganan:** `POST /api/public/orders/:orderNumber/subscribe` mendaftarkan jadwal pengantaran berkala (setiap 1–90 hari).
 
-1. **Pesan WhatsApp otomatis.** Saat pesanan dibuat dan setiap status berubah,
-   server mengirim pesan berisi nomor pesanan dan tautan status ke nomor
-   pelanggan (bila `FONNTE_TOKEN` terisi). Pengiriman best-effort: gagal kirim
-   tidak membatalkan pesanan.
-2. **Penyimpanan perangkat.** Sepuluh pesanan terakhir disimpan di
-   `localStorage` dan ditampilkan pada halaman `/pesanan`.
-3. **Pencarian manual.** Pelanggan memasukkan nomor pesanan + nomor WhatsApp
-   pada `/pesanan`. Server memverifikasi keduanya lalu mengembalikan tautan
-   status. Endpoint dibatasi rate per IP dan tidak mengembalikan daftar pesanan
-   berdasarkan nomor telepon saja.
-4. **Salin dan bagikan.** Halaman status menyediakan tombol salin tautan dan
-   bagikan ke WhatsApp.
+---
 
-Batasan: bila pelanggan berganti perangkat, lupa nomor pesanan, dan tidak
-menyimpan pesan WhatsApp, pesanan tidak dapat ditemukan tanpa bantuan petugas.
-Pencarian berbasis nomor telepon saja sengaja tidak disediakan karena membocorkan
-riwayat pelanggan lain.
+## 7. Aturan Keamanan & Bisnis yang Dijaga
 
-## 5. Alur petugas (dashboard)
-
-1. Buka **Pesanan**, saring tab `Baru`.
-2. Buka detail: periksa item, alamat, jadwal, catatan, dan bukti bayar.
-3. **Konfirmasi pesanan** setelah stok dan jadwal dipastikan.
-4. **Mulai proses** saat pesanan disiapkan atau diantar.
-5. **Selesaikan dan buat transaksi**:
-   - total dihitung ulang dari katalog;
-   - ongkos kirim ditambahkan sebagai item "Ongkos kirim";
-   - transaksi dibuat dengan kasir = petugas yang menyelesaikan;
-   - pesanan menjadi `SELESAI` dan tertaut ke transaksi.
-6. Bila perlu, **Batalkan** dengan alasan minimal 5 karakter.
-
-Owner dapat memverifikasi atau menolak bukti bayar langsung dari panel
-Pembayaran pada detail pesanan.
-
-## 6. Langganan
-
-- Satu langganan menyimpan pelanggan, produk, jumlah, interval, alamat, dan
-  `nextRunAt`.
-- Langganan **tidak** membuat pesanan otomatis oleh scheduler. Petugas menekan
-  **Buat pesanan** saat jatuh tempo agar stok dan jadwal tetap dikonfirmasi
-  manusia.
-- Setelah pesanan dibuat, `nextRunAt` maju sebesar interval.
-
-## 7. Model data
-
-| Model | Fungsi |
-|---|---|
-| `Order` | Pesanan, termasuk jenis terima, jadwal, ongkir, status bayar, token akses |
-| `OrderItem` | Item pesanan dengan snapshot nama dan harga |
-| `OrderEvent` | Jejak status dan aksi, dipakai timeline dashboard dan publik |
-| `OrderPaymentProof` | Bukti bayar per pesanan, terpisah dari bukti transaksi |
-| `Customer` | Satu baris per nomor telepon, dibuat otomatis |
-| `Subscription` | Jadwal langganan berulang |
-
-## 8. Batasan yang disengaja
-
-- Belum ada payment gateway. Verifikasi transfer manual oleh owner.
-- Ongkos kirim tetap per pesanan, bukan per kilometer.
-- Belum ada akun pelanggan dengan password. Identitas memakai nomor WhatsApp
-  dan tautan status bertoken.
-- Notifikasi WhatsApp keluar dikirim otomatis saat pesanan dibuat dan saat
-  status berubah, selama `FONNTE_TOKEN` terisi dan `ORDER_NOTIFY_WHATSAPP`
-  tidak diisi `false`. Bila Fonnte tidak aktif, pesanan tetap berjalan dan
-  pelanggan memakai halaman `/pesanan` untuk melacak.
+- **Harga dan total dihitung 100% di server** dari katalog database; angka harga dari klien/chat tidak pernah dipercaya mentah-mentah.
+- **Pelindungan privasi pelanggan:** Halaman status memakai `accessToken` acak (capability token) pada query `?token=`; pencarian publik (`/public/orders/lookup`) mewajibkan kecocokan pasangan `orderNumber` + `customerPhone`.
+- **Ongkos kirim rupiah vs ETA ML:** Ongkos kirim dalam rupiah (`ORDER_DELIVERY_FEE`, bawaan `Rp 5.000` khusus `DELIVERY`) dikendalikan server secara konsisten, sementara estimasi waktu tempuh dalam **menit** dihitung oleh model Machine Learning (`Ridge`).

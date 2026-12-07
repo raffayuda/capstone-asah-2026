@@ -186,6 +186,7 @@ function buildSystemPrompt({ basePrompt, contextText, profile }) {
     '- Gunakan tool saat pelanggan menanyakan harga terbaru, status kualitas air/filter, estimasi waktu pengantaran (ETA), melacak status pesanan, atau ingin langsung membuat pesanan ketika datanya lengkap.',
     '\nPANDUAN INTERAKSI CERDAS & RINGKAS:',
     '- Jawab dalam bahasa Indonesia yang ramah, sopan, dan ringkas (maksimal 3-4 kalimat). Pastikan seluruh kalimat selesai utuh dan TIDAK TERPOTONG.',
+    '- BATASAN TOPIK KETAT (OUT-OF-CONTEXT): Tolak dengan sopan SEMUA pertanyaan di luar layanan Depot Air Minum Tirta Mandiri (termasuk berhitung/matematika umum, ibu kota/geografi, politik, pemrograman, resep masakan, olahraga, hiburan, terjemahan umum, atau resep obat) TANPA memberikan jawaban faktual atas pertanyaan luar konteks tersebut, lalu arahkan kembali ke layanan depot.',
     '- Tanggapi sapaan santai ("halo", "pagi", "siang", "min", dsb.) dengan ramah dan tawarkan bantuan terkait depot air.',
     '- JIKA PELANGGAN INGIN MEMESAN GALON di awal tapi data belum lengkap, LANGSUNG TANYAKAN POIN YANG MASIH KURANG:',
     '  1. Atas nama siapa pemesanannya? (dan nomor HP/WA jika belum diketahui)',

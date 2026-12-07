@@ -4,5 +4,7 @@ storage/proofs/*
 !storage/proofs/.gitkeep
 storage/whatsapp/*
 !storage/whatsapp/.gitkeep
+storage/telegram/*
+storage/water-checks/*
 coverage/
 *.log

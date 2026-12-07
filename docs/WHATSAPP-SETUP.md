@@ -1,166 +1,91 @@
-# Menyambungkan WhatsApp ke Depot (Fonnte)
+# Panduan Setup Bot WhatsApp & Telegram Omnichannel
 
-Panduan ini untuk menghubungkan nomor WhatsApp depot ke aplikasi sehingga pesanan
-pelanggan otomatis masuk ke dashboard.
-
-Fonnte adalah layanan **tidak resmi** yang mengotomasi WhatsApp Web. Artinya:
-
-- Menggunakan **nomor WhatsApp Anda sendiri** (disarankan **nomor sekunder**).
-- Ada **risiko nomor diblokir WhatsApp**, dan risiko itu **tidak berkurang**
-  walau berlangganan berbayar.
-- Jika nomor terblokir, transaksi yang sudah tersimpan di database **tidak
-  terpengaruh** — hanya jalur WhatsApp yang berhenti.
+Depot Air Minum Tirta Mandiri mendukung **dua kanal chat pelanggan** terintegrasi:
+1. **Telegram Bot** (`TELEGRAM_BOT_TOKEN`) — mendukung penuh pengiriman foto barcode QRIS dan penerimaan foto bukti bayar secara gratis via Telegram Bot API.
+2. **WhatsApp Bot** (`FONNTE_TOKEN` via Fonnte) — terhubung ke nomor WhatsApp bisnis depot, lengkap dengan ekstraksi pesanan, penguraian NLP, mode AI LangGraph, dan *human handover*.
 
 ---
 
-## Ringkasan alur
+## 1. Alur Pesan & Dua Mode Balasan
+
+Baik bot WhatsApp maupun Telegram mendukung dua mode operasi yang dikendalikan melalui variabel environment (`WA_REPLY_MODE` dan `TELEGRAM_REPLY_MODE`):
 
 ```text
-Pelanggan kirim WA
-        |
-        v
-   Fonnte (device Anda)
-        |  POST webhook
-        v
-Backend  /api/whatsapp/webhook?token=RAHASIA
-        |
-        ├── catat pesan ke dashboard
-        ├── klasifikasi maksud (opsional, layanan FastAPI)
-        ├── jika "pemesanan" -> buat DRAF PESANAN (status BARU)
-        └── balas otomatis lewat OpenRouter (konteks resmi depot)
-                    |
-                    v
-   Dashboard -> Pesanan WhatsApp -> staff lengkapi item -> "Jadikan transaksi"
+Pesan Masuk Pelanggan (WhatsApp / Telegram)
+   │
+   ├──► Anti-loop, cek duplicate id, & cek Human Handover
+   │
+   ├──► Ekstraksi draf order berkesinambungan (jika ada detail produk/alamat/metode bayar)
+   │
+   ├── Mode `rules` (hemat biaya, tanpa panggilan LLM)
+   │      └──► Klasifikasi Intent (AI_SERVICE_URL) + pencocokan rule harga/jam/FAQ dari DB
+   │
+   └── Mode `ai` (Agentic Chatbot)
+          └──► LangGraph StateGraph (OpenRouter + 5 Tools: katalog, air, ETA ML, status order, buat draf)
 ```
 
 ---
 
-## Langkah 1 — Siapkan nomor
+## 2. Konfigurasi WhatsApp (Fonnte)
 
-1. Siapkan nomor WhatsApp (disarankan **nomor sekunder**, bukan nomor utama depot).
-2. Nomor boleh WhatsApp biasa maupun WhatsApp Business.
+### Persiapan Akun Fonnte
+1. Daftar/masuk di dashboard Fonnte, tambahkan **Device**, dan pindai QR dari nomor WhatsApp khusus depot.
+2. Catat **Token** perangkat dan aktifkan fitur webhook di perangkat Fonnte.
 
-## Langkah 2 — Buat akun & device di Fonnte
+### Variabel Environment Backend (`backend/.env`)
 
-1. Daftar/masuk di <https://fonnte.com>.
-2. Menu **Device → tambah device**.
-3. Beri nama, mis. `Depot Tirta Mandiri`.
-4. Salin **token** device (tombol token di daftar device).
-
-> Token ini setara dengan akses penuh mengirim pesan atas nama nomor Anda.
-> Jangan dibagikan dan jangan di-commit ke repository.
-
-## Langkah 3 — Hubungkan perangkat (scan QR)
-
-1. Di Fonnte, buka device → **scan QR**.
-2. Di HP: **WhatsApp → Pengaturan → Perangkat Tertaut → Tautkan Perangkat**.
-3. Scan QR tersebut. Status device harus menjadi **connected**.
-
-## Langkah 4 — Isi environment backend
-
-Edit `backend/.env`:
-
-```dotenv
-FONNTE_TOKEN=<token dari Fonnte>
+```env
+FONNTE_TOKEN=token_device_fonnte
 WA_BOT_ENABLED=true
+WA_REPLY_MODE=rules        # "rules" (gratis & cepat) atau "ai" (LangGraph + OpenRouter)
 WA_AUTO_ORDER=true
+WA_WEBHOOK_SECRET=rahasia_acak_minimal_32_karakter
+WA_DEVICE=08xxxxxxxxxx     # Pengaman anti-loop agar bot tidak membalas nomor sendiri
 ```
 
-Lalu buat **rahasia webhook** (jangan pakai contoh ini):
+Buat secret acak dengan Node.js:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
 ```
 
-```dotenv
-WA_WEBHOOK_SECRET=<hasil perintah di atas>
-```
+### Daftarkan Webhook di Fonnte
 
-Sementara uji coba, `WA_BOT_ENABLED=false` juga boleh: pesan tetap masuk dan
-tercatat di dashboard, hanya tidak dibalas otomatis.
+Arahkan **Webhook URL** pada dashboard Fonnte ke:
 
-## Langkah 5 — Buka backend ke internet
-
-Fonnte memanggil URL Anda dari internet, jadi `localhost` **tidak bisa**.
-Pilih salah satu:
-
-- **Uji lokal**: jalankan tunnel, mis.
-  ```bash
-  npx localtunnel --port 4000
-  # atau
-  cloudflared tunnel --url http://localhost:4000
-  ```
-  Salin URL publiknya (mis. `https://xxxx.loca.lt`).
-- **Produksi**: deploy backend ke domain HTTPS Anda.
-
-## Langkah 6 — Daftarkan webhook di Fonnte
-
-1. Fonnte → **Device → Edit**.
-2. Isi field **Webhook**:
-   ```text
-   https://<domain-atau-tunnel-anda>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
-   ```
-3. Set **Auto read = ON**. ⚠️ Kalau ini OFF, webhook **tidak akan jalan**.
-4. **Jangan aktifkan menu Autoreply** di Fonnte — dokumentasi Fonnte menyatakan
-   fitur autoreply tidak berfungsi saat webhook dipakai, dan kita membalas dari
-   aplikasi sendiri.
-5. Simpan.
-
-## Langkah 7 — Uji
-
-1. Kirim pesan dari HP lain ke nomor depot: `berapa harga galon isi ulang?`
-   → harus dibalas bot dengan harga dari database.
-2. Kirim: `saya mau pesan 2 galon 19 liter, antar ke Jalan Melati 5`
-   → harus muncul **Pesanan WhatsApp** baru berstatus **Baru** di dashboard.
-3. Kirim foto (bukti transfer) → akan tersimpan sebagai lampiran pada percakapan.
-4. Di dashboard: buka **Pesanan WhatsApp → Detail**, lengkapi item, pilih metode
-   pembayaran, lalu **Jadikan transaksi**.
-
-Cek cepat konfigurasi:
-
-```bash
-curl -s http://localhost:4000/api/whatsapp/status   # butuh sesi login
+```text
+https://<domain-backend-anda>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
 ```
 
 ---
 
-## Paket Fonnte dan lampiran
+## 3. Konfigurasi Bot Telegram (Gratis + Mendukung Foto QRIS & Struk)
 
-| Kemampuan | Paket |
-|---|---|
-| Kirim & terima **teks** (termasuk webhook) | Free (kuota terbatas, ada branding) |
-| Kirim & terima **gambar/lampiran** (foto bukti transfer) | Paket yang mendukung attachment (per dokumentasi Fonnte: Super/Advanced/Ultra) |
+1. Buat bot di `@BotFather` lalu salin token ke `TELEGRAM_BOT_TOKEN`.
+2. Isi variabel environment:
+   ```env
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_BOT_ENABLED=true
+   TELEGRAM_REPLY_MODE=ai          # atau "rules"
+   TELEGRAM_AUTO_ORDER=true
+   TELEGRAM_WEBHOOK_SECRET=secret_acak_telegram
+   ORDER_NOTIFY_TELEGRAM=true
+   ```
+3. Daftarkan webhook Telegram secara langsung dari dashboard Owner (**Menu Bot Telegram**) atau memanggil endpoint terautentikasi:
+   - `POST /api/telegram/set-webhook` dengan body `{"url": "https://<domain-backend-anda>/api/telegram/webhook"}`.
+   - Server akan mendaftarkan `secret_token` ke Telegram (`x-telegram-bot-api-secret-token`).
 
-Catatan dari dokumentasi Fonnte:
+Keunggulan kanal Telegram saat ini:
+- Ketika pelanggan memesan metode `NON_TUNAI`, bot dapat langsung mengirimkan **foto barcode QRIS statis** terbaru milik depot.
+- Ketika pelanggan membalas dengan mengirimkan **foto struk bukti bayar**, webhook langsung mengunduh berkas via `getFile` dan menautkannya ke pesanan untuk diverifikasi petugas menggunakan bantuan **Vision AI OCR**.
 
-- Tipe gambar yang didukung: `png`, `jpg`, `jpeg`, `webp`.
-- Batas ukuran lampiran: 10 MB (beberapa endpoint menyebut 4 MB).
-- Fonnte hanya menyimpan pesan masuk ±3 hari, karena itu lampiran **langsung
-  disalin** ke penyimpanan privat server saat webhook diterima.
-- Harga paket dapat berubah; cek langsung di <https://fonnte.com>.
+---
 
-## Kalau ada masalah
+## 4. Fitur Operasional & Keamanan yang Sudah Berjalan
 
-| Gejala | Kemungkinan penyebab |
-|---|---|
-| Device tidak menerima pesan | Auto read OFF, atau nomor terputus (scan QR ulang) |
-| Webhook tidak dipanggil | URL bukan HTTPS publik, atau server tidak merespons `200` |
-| Webhook dipanggil tapi ditolak | `?token=` tidak sama dengan `WA_WEBHOOK_SECRET` (respons `403`) |
-| Pesan masuk tapi tidak dibalas | `WA_BOT_ENABLED=false` atau `OPENROUTER_API_KEY` belum diisi |
-| Balasan tidak masuk, pesan tetap tercatat | Pengiriman Fonnte gagal (kuota habis / token salah) |
-| Lampiran tidak muncul | Paket Fonnte tidak mendukung attachment, atau tipe berkas di luar ketentuan |
-
-## Keamanan yang sudah diterapkan
-
-- Token Fonnte hanya dibaca dari environment, tidak disimpan di database.
-- Webhook dilindungi rahasia `WA_WEBHOOK_SECRET` (perbandingan waktu konstan),
-  dan endpoint mengembalikan `404` bila rahasia belum diatur.
-- Beberapa pesan identik dari Fonnte (percobaan ulang) hanya diproses sekali.
-- Lampiran disimpan di folder privat, dibuka hanya oleh pengguna terautentikasi.
-- Chat tidak pernah langsung membuat transaksi keuangan.
-
-## Yang belum dikerjakan (butuh persetujuan)
-
-- Notifikasi keluar (mis. "pesanan siap") ke pelanggan.
-- Penguraian pesanan menggunakan model bahasa (saat ini heuristik + pemeriksaan staff).
-- Pemetaan nomor WhatsApp ke pelanggan tetap/berlangganan.
+- **Proteksi Webhook:** Webhook Fonnte memeriksa token konstan-waktu (`WA_WEBHOOK_SECRET`), sedangkan Telegram memeriksa header `x-telegram-bot-api-secret-token` (`TELEGRAM_WEBHOOK_SECRET`). Jika secret kosong, endpoint otomatis mengembalikan `404`.
+- **Anti-Loop & Idempotency:** Pesan identik yang dikirim ulang oleh provider tidak diproses dua kali; balasan per menit per nomor dibatasi (`WA_MAX_REPLIES_PER_MINUTE`).
+- **Human Handover & Continuous Extraction:** Bila admin manusia ikut membalas percakapan dari dashboard WhatsApp (`POST /api/whatsapp/send`), bot otomatis berhenti menimpali sementara (*human handover*), namun ekstraksi pesanan ke dashboard tetap berjalan rapi.
+- **Notifikasi Status Pesanan Keluar (`order-notify.js`):** Ketika status pesanan diperbarui petugas (`BARU` -> `DIKONFIRMASI` / `DIPROSES` / `SELESAI`), sistem otomatis mengirimkan notifikasi pembaruan ke WhatsApp/Telegram pelanggan (*best-effort*).
+- **Verifikasi Bukti Transfer Berbantuan Vision AI:** Petugas dapat menganalisa lampiran foto bukti pembayaran menggunakan Vision AI (`analyzePaymentProof`) untuk mencocokkan nominal dengan tagihan, sebelum mengesahkan transaksi secara manual.
+- **Keamanan:** Chat dari kanal mana pun tidak pernah langsung membuat transaksi keuangan final tanpa konfirmasi/verifikasi petugas depot; seluruh file lampiran WA & Telegram disimpan di folder privat dan hanya bisa dibuka oleh pengguna dashboard yang terautentikasi (`GET /api/whatsapp/messages/:id/media` & `GET /api/telegram/messages/:id/media`).

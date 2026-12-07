@@ -1,162 +1,92 @@
-# Deploy ke Vercel (services mode: frontend + backend)
+# Panduan Deployment Multi-Service (Vercel + Render + Streamlit Cloud)
 
-Satu project Vercel, banyak service, satu domain:
+Proyek **Depot Air Minum Tirta Mandiri** dideploy terpisah ke tiga platform agar masing-masing komponen berjalan optimal:
 
-```text
-<root>/
-├── vercel.json         <- definisi services + routing publik
-├── backend/            <- service "backend" (Express)
-│   ├── index.js        <- entry yang dipakai Vercel (default export = app Express)
-│   └── src/            <- kode aplikasi (dipakai apa adanya, juga untuk lokal)
-├── frontend/           <- service "frontend" (Vite, disajikan statis)
-└── services/
-    └── message-classifier/   <- OPSIONAL, belum dijadikan service
-```
-
-Routing publik (top-level rewrites, dari paling spesifik):
-
-| Path | Diarahkan ke |
-|---|---|
-| `/api/(.*)` | service `backend` |
-| `/(.*)` | service `frontend` |
-
-**Penting — SPA fallback ada di dalam service `frontend`.** Dokumentasi Vercel:
-*"Routing into a service is final. If no route matches inside the service, Vercel
-does not fall back to your other top-level rewrites."* Jadi begitu permintaan
-masuk ke service `frontend`, service itulah yang mengatur sisanya. Karena
-frontend adalah static host, `/login` atau `/dashboard` (rute sisi klien) akan
-404 kecuali ada fallback ke `index.html`:
-
-```json
-"frontend": {
-  "root": "frontend",
-  "framework": "vite",
-  "routes": [
-    { "handle": "filesystem" },
-    { "src": "/(.*)", "dest": "/index.html" }
-  ]
-}
-```
-
-`handle: filesystem` membuat aset nyata (`/assets/*.js`, `/assets/*.css`) tetap
-disajikan apa adanya; sisanya diarahkan ke `index.html` agar React Router bekerja.
-
-Karena satu domain, cookie sesi Better Auth tetap **same-origin** sehingga login
-aman, dan frontend tidak perlu tahu URL backend (`VITE_API_URL` dibiarkan kosong
-sehingga memakai `/api`).
+| Komponen | Repo Sumber | Platform Target | URL Produksi Saat Ini |
+|---|---|---|---|
+| **Web Frontend + Backend Express API** | [`raffayuda/capstone-asah-2026`](https://github.com/raffayuda/capstone-asah-2026) | **Vercel** (Node.js Serverless + Static SPA) + PostgreSQL (Prisma DB) | `https://capstone-asah-2026.vercel.app` |
+| **Layanan AI & Machine Learning (FastAPI)** | [`raffayuda/capstone-asah-2026-model`](https://github.com/raffayuda/capstone-asah-2026-model) (`services/message-classifier/`) | **Render** (Python 3.11 Web Service) | `https://capstone-asah-2026-model.onrender.com` |
+| **Dashboard Evaluasi Data Science** | [`raffayuda/tirta-mandiri-capstone-streamlit`](https://github.com/raffayuda/tirta-mandiri-capstone-streamlit) (`streamlit-dashboard/`) | **Streamlit Community Cloud** | `https://tirta-mandiri-capstone-app-mhcmxteh7hpcbt6ev7fy6p.streamlit.app` |
 
 ---
 
-## Mengapa tidak ada binding
+## 1. Deployment Layanan ML FastAPI di Render (`capstone-asah-2026-model`)
 
-Binding dipakai bila **satu service memanggil service lain dari sisi server**.
-Pada proyek ini hal itu tidak terjadi:
-
-- **frontend** hanya aset statis. Ia memanggil `/api/*` dari **browser**
-  pengguna, bukan dari kode server, jadi tidak butuh binding.
-- **backend** tidak pernah memanggil frontend.
-
-Satu-satunya kandidat binding adalah **backend → layanan klasifikasi Python**
-(`services/message-classifier`). Service itu belum dijadikan service Vercel, dan
-di Vercel `AI_SERVICE_URL` sengaja dikosongkan karena bot WhatsApp kini memakai
-aturan kata kunci (`WA_REPLY_MODE=rules`). Lihat bagian "Menambahkan classifier".
+1. Buat **Web Service** baru di Render dari repo `raffayuda/capstone-asah-2026-model` (konfigurasi tersedia di `render.yaml`).
+2. **Build Command:**
+   ```bash
+   pip install -r requirements.txt && python -m src.train
+   ```
+   Perintah ini otomatis menginstal dependensi (`fastapi`, `scikit-learn`, `onnxruntime`, `pillow`, dll.) sekaligus melatih **4 model** (`classifier.joblib`, `delivery_eta.joblib`, `water_tabular.joblib`, `water_image.joblib` di atas `models/mobilenet_v3_small.onnx`).
+3. **Start Command:**
+   ```bash
+   uvicorn app.main:app --host 0.0.0.0 --port $PORT
+   ```
+4. **Health Check Path:** `/health` (akan mengembalikan `model_loaded: true` serta `depot_models_loaded` yang ketiga nilainya `true`).
+5. Uji OpenAPI Swagger publik di `https://<service-render>.onrender.com/docs`.
 
 ---
 
-## 1. Prasyarat
+## 2. Deployment Aplikasi Utama di Vercel (`capstone-asah-2026`)
 
-- PostgreSQL yang dapat diakses publik, **URL pooled** (serverless membuka banyak
-  koneksi singkat).
-- Kode sudah di-push ke Git.
+Struktur monorepo yang dipakai Vercel (diatur melalui [vercel.json](../vercel.json)):
+- `/api/[...route].js` — pembungkus serverless Express app (`backend/src/app.js`).
+- `/frontend/` — React + Vite SPA, output `frontend/dist` disajikan sebagai static site dengan fallback SPA.
+- `/backend/` — bisnis logika, Prisma schema & seed, LangGraph agent, bot Telegram & WhatsApp.
 
-## 2. Siapkan database (sekali, dari komputer Anda)
+### Langkah Deploy di Vercel
 
-```bash
-cd backend
-npm install
-npm run db:push
-npm run db:seed     # opsional
-```
+1. Import repo `raffayuda/capstone-asah-2026` di Vercel dengan **Framework Preset: Other** (konfigurasi build dan rewrites dibaca otomatis dari `vercel.json`).
+2. Siapkan database PostgreSQL terkelola (Neon / Supabase / Prisma Postgres) lalu dorong skema dari mesin lokal atau CI:
+   ```bash
+   cd backend
+   npx prisma generate
+   npx prisma db push
+   npm run db:seed
+   ```
+3. Isi **Environment Variables** di Vercel Dashboard:
 
-## 3. Import di Vercel
-
-1. Vercel → **New Project** → pilih repository.
-2. **Root Directory**: akar repo (`./`).
-3. Konfigurasi diambil dari `vercel.json` (jangan isi Build/Output Command).
-4. Environment Variables (project-level, dipakai kedua service):
-
-| Variabel | Nilai |
+| Variabel | Nilai yang Disarankan / Contoh |
 |---|---|
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | URL pooled PostgreSQL |
-| `BETTER_AUTH_SECRET` | string acak ≥32 karakter |
-| `BETTER_AUTH_URL` | `https://<domain>.vercel.app` |
-| `CLIENT_ORIGIN` | `https://<domain>.vercel.app` |
-| `OPENROUTER_API_KEY` | kunci OpenRouter (chatbot dashboard & publik) |
-| `OPENROUTER_MODEL` | mis. `openrouter/auto` |
-| `FONNTE_TOKEN` | token device Fonnte |
-| `WA_BOT_ENABLED` | `true` |
-| `WA_REPLY_MODE` | `rules` (tanpa LLM, cepat) |
-| `WA_WEBHOOK_SECRET` | rahasia webhook |
-| `WA_DEVICE` | nomor device, mis. `081586139832` |
-| `AI_SERVICE_URL` | **kosongkan** |
-| `MAX_PROOF_SIZE_BYTES` | `4194304` (4 MB) |
-| `SEED_DEMO_DATA` | `false` |
+| `DATABASE_URL` | String koneksi PostgreSQL + SSL (`?sslmode=require`) |
+| `BETTER_AUTH_SECRET` | String acak >= 32 karakter (`openssl rand -hex 32`) |
+| `BETTER_AUTH_URL` | `https://capstone-asah-2026.vercel.app` |
+| `CLIENT_ORIGIN` | `https://capstone-asah-2026.vercel.app` |
+| `AI_SERVICE_URL` | `https://capstone-asah-2026-model.onrender.com` |
+| `ML_SERVICE_URL` | `https://capstone-asah-2026-model.onrender.com` (opsional, otomatis fallback ke `AI_SERVICE_URL` bila kosong) |
+| `OPENROUTER_API_KEY` | Kunci API OpenRouter untuk chatbot LangGraph & Vision AI |
+| `OPENROUTER_MODEL` | Contoh: `openrouter/auto` atau model pilihan Owner di dashboard |
+| `OPENROUTER_VISION_MODEL` | Contoh model vision di OpenRouter |
+| `OPENROUTER_APP_URL` | `https://capstone-asah-2026.vercel.app` |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_ENABLED`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_REPLY_MODE` | Konfigurasi bot Telegram (opsional) |
+| `FONNTE_TOKEN`, `WA_BOT_ENABLED`, `WA_WEBHOOK_SECRET`, `WA_REPLY_MODE` | Konfigurasi bot WhatsApp Fonnte (opsional) |
+| `SUMOPOD_API_KEY`, `SUMOPOD_WEBHOOK_TOKEN`, `SUMOPOD_WEBHOOK_SECRET` | Konfigurasi payment gateway QRIS SumoPod (opsional) |
+| `SEED_OWNER_*`, `SEED_STAFF_*`, `SEED_DEMO_DATA` | Kredensial akun seed awal |
 
-5. **Deploy**.
-
-## 4. Setelah deploy
-
-1. Samakan `BETTER_AUTH_URL` dan `CLIENT_ORIGIN` dengan domain final, lalu redeploy.
-2. `https://<domain>/api/health` harus mengembalikan JSON.
-3. Perbarui Webhook Fonnte:
-   `https://<domain>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>` (Auto read = ON).
-4. Uji login dashboard dan satu pesan WhatsApp.
+4. Setelah deploy pertama selesai, pastikan `BETTER_AUTH_URL` dan `CLIENT_ORIGIN` sama persis dengan domain HTTPS final Vercel (termasuk protokol `https://` tanpa garis miring di belakang) agar cookie sesi tidak tertolak.
 
 ---
 
-## Batasan
+## 3. Persistensi Berkas di Vercel Serverless
 
-| Batasan | Dampak | Solusi |
-|---|---|---|
-| Filesystem serverless hanya `/tmp` (sementara) | **Bukti pembayaran & lampiran WhatsApp tidak bertahan** antar-request/deploy. Unggah & pratinjau tetap jalan pada instance yang sama | Object storage: Vercel Blob / S3 / Supabase Storage |
-| Batas body request 4,5 MB | Sudah ditangani: unggahan otomatis dibatasi 4 MB di serverless | — |
-| Python/scikit-learn tidak cocok untuk serverless (cold start besar, model tidak ikut ter-commit) | Layanan klasifikasi tidak aktif; maksud pesan dikenali dengan aturan kata kunci | Lihat bagian berikut |
-| Cold start | Permintaan pertama setelah idle lambat | Normal |
-| Rate limiter in-memory | Per-instance, bukan global | Redis untuk produksi |
+- **Foto QRIS Statis Depot (Persisten di PostgreSQL):** Fitur ubah/reset foto QRIS oleh Owner menyimpan gambar sebagai Base64 Data URL pada kolom `DepotProfile.qrisImageDataUrl` di PostgreSQL. Oleh karena itu, pergantian foto QRIS oleh Owner tetap tersimpan permanen di Vercel dan langsung disajikan lewat `GET /api/public/qris.png` (dengan fallback ke `frontend/public/qris.png` bila belum dikustomisasi).
+- **Lampiran Sementara (`/tmp` di Vercel):** Di lingkungan serverless (`VERCEL=1`), penyimpanan lokal `PROOF_STORAGE_DIR`, `WATER_MEDIA_DIR`, `WA_MEDIA_DIR`, dan `TELEGRAM_MEDIA_DIR` diarahkan ke direktori sementara sistem (`/tmp`). Untuk skenario produksi berskala besar jangka panjang, direktori tersebut disarankan diganti object storage eksternal (mis. S3 / Cloudflare R2 / Vercel Blob).
 
-## Menambahkan classifier sebagai service ketiga (opsional)
+---
 
-Bisa dilakukan bila ingin model ML aktif di produksi:
+## 4. Deployment Dashboard Data Science di Streamlit Cloud (`tirta-mandiri-capstone-streamlit`)
 
-```json
-"services": {
-  "backend": {
-    "root": "backend",
-    "framework": "express",
-    "bindings": [
-      { "type": "service", "service": "classifier", "format": "url", "env": "AI_SERVICE_URL" }
-    ]
-  },
-  "frontend": { "root": "frontend", "framework": "vite" },
-  "classifier": {
-    "root": "services/message-classifier",
-    "entrypoint": "app.main:app",
-    "buildCommand": "pip install -r requirements.txt && python -m src.train"
-  }
-}
-```
+1. Hubungkan repo `raffayuda/tirta-mandiri-capstone-streamlit` di [share.streamlit.io](https://share.streamlit.io).
+2. Pilih branch `main` dan entrypoint file **`app.py`**.
+3. Pastikan folder `artifacts/` pada repo tersebut berisi keempat model `.joblib`, `mobilenet_v3_small.onnx`, dataset mentah (`dataset.csv`, `Food_Delivery_Times.csv`, `water_potability.csv`, `water-images/`), serta file metrik JSON/TXT yang sudah disalin dari repo model.
 
-Catatan: `models/*.joblib` di-ignore git, jadi model harus dilatih saat build
-(perintah di atas) atau artefaknya di-commit. Tanpa binding, backend memakai
-aturan kata kunci — bot tetap berfungsi.
+---
 
-## Troubleshooting
+## 5. Checklist Verifikasi Pasca-Deploy
 
-| Gejala | Kemungkinan penyebab |
-|---|---|
-| Build sukses tapi `/api/*` 500 | `prisma generate` gagal (postinstall di `backend/package.json`) — cek build log |
-| `/api/*` 404 | Routing ke service `backend` salah, atau `backend/index.js` tidak terdeteksi |
-| Refresh di `/dashboard` atau `/login` 404 | SPA fallback belum aktif. Pastikan `routes` ada **di dalam service `frontend`** (bukan di top-level) |
-| Login gagal hanya di Vercel | `BETTER_AUTH_URL`/`CLIENT_ORIGIN` belum sama dengan domain Vercel |
-| Webhook Fonnte 404 | `WA_WEBHOOK_SECRET` belum diisi, atau URL salah |
+1. Buka `https://<domain-render>/health` -> pastikan `"status": "ok"` dan semua model `"true"`.
+2. Buka `https://<domain-vercel>/api/health` -> pastikan status `200` (`auth: "better-auth"`).
+3. Login ke `https://<domain-vercel>/login`, cek menu **Asisten AI**, **Kualitas Air**, **Informasi Depot** (uji ganti QRIS), **Bot Telegram**, dan **Laporan** (uji ekspor Excel `.xlsx`).
+4. Bila memakai Bot Telegram, buka menu **Bot Telegram** dan klik **Set Webhook** ke `https://<domain-vercel>/api/telegram/webhook`.
+5. Buka dashboard Streamlit Cloud dan pastikan ke-4 tab evaluasi model serta preview gambar air bersih/kotor tampil tanpa error.
