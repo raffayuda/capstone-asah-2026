@@ -405,6 +405,7 @@ router.get(
   asyncHandler(async (req, res) => {
     res.json({
       data: {
+        engine: 'langgraph',
         enabled: isAiEnabled(),
         classifierConfigured: isClassifierConfigured(),
       },

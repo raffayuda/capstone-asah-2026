@@ -89,10 +89,13 @@ await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
 const port = mockServer.address().port
 process.env.OPENROUTER_BASE_URL = `http://127.0.0.1:${port}`
 
+const { respondToMessage } = await import('../src/lib/ai/chat.js')
 const { chatCompletion } = await import('../src/lib/ai/openrouter.js')
 const { executeAgentTool, getAgentTools } = await import('../src/lib/ai/tools.js')
+const { prisma } = await import('../src/lib/prisma.js')
 
 after(async () => {
+  await prisma.$disconnect().catch(() => {})
   await new Promise((resolve) => mockServer.close(resolve))
 })
 
@@ -128,5 +131,26 @@ describe('Agentic Tool-Calling Loop', () => {
     assert.equal(upstreamRequests.length, 2)
     assert.equal(result.content, 'Jawaban fallback tanpa tools.')
     assert.deepEqual(result.toolCalls, [])
+    assert.equal(result.engine, 'langgraph')
+  })
+
+  test('respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END)', async () => {
+    mode = 'tool_loop'
+    upstreamRequests = []
+
+    const result = await respondToMessage({
+      text: 'Kalau antar 4 km 2 galon kira-kira berapa menit?',
+      history: [{ role: 'user', content: 'Halo min' }],
+      classification: { available: true, label: 'pemesanan' },
+      context: { channel: 'WEB', allowOrderCreation: true },
+    })
+
+    assert.equal(result.engine, 'langgraph')
+    assert.equal(result.status, 'answered')
+    assert.equal(upstreamRequests.length, 2)
+    assert.equal(upstreamRequests[0].messages[0].role, 'system')
+    assert.match(upstreamRequests[0].messages[0].content, /LANGGRAPH/i)
+    assert.deepEqual(result.toolCalls, [{ name: 'estimate_delivery_eta', ok: true }])
+    assert.match(result.reply, /Perkiraan tiba sekitar \d+ menit\./)
   })
 })

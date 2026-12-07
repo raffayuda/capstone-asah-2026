@@ -1,3 +1,7 @@
+import { tool } from '@langchain/core/tools'
+import { convertToOpenAITool } from '@langchain/core/utils/function_calling'
+import { z } from 'zod'
+
 import { env } from '../../config/env.js'
 import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { createOrder, normalizePhone } from '../orders-service.js'
@@ -15,120 +19,86 @@ function parseArgs(rawArgs) {
   }
 }
 
+const BASE_TOOL_SPECS = [
+  {
+    name: 'get_depot_catalog',
+    description:
+      'Ambil profil depot resmi, daftar produk/layanan aktif beserta harga terbaru, jam operasional, dan ongkos kirim.',
+    schema: z.object({}),
+  },
+  {
+    name: 'get_water_quality_status',
+    description:
+      'Ambil hasil pemeriksaan kualitas air terakhir (pH, TDS, inspeksi visual foto, status aman/waspada) serta status kapasitas filter depot.',
+    schema: z.object({}),
+  },
+  {
+    name: 'estimate_delivery_eta',
+    description:
+      'Hitung estimasi waktu pengantaran galon dalam menit menggunakan model ML ETA berdasarkan jarak (km), jumlah galon, dan cuaca.',
+    schema: z.object({
+      distanceKm: z
+        .number()
+        .describe('Perkiraan jarak antar dari depot dalam kilometer (0.5 - 30).'),
+      quantity: z.number().int().optional().describe('Total jumlah galon yang dipesan.'),
+      weather: z
+        .enum(['Clear', 'Rainy', 'Foggy', 'Windy'])
+        .optional()
+        .describe('Kondisi cuaca saat ini.'),
+    }),
+  },
+  {
+    name: 'check_order_status',
+    description:
+      'Periksa status pesanan dan status pembayaran pelanggan berdasarkan nomor pesanan (dan nomor HP/WA untuk verifikasi privasi).',
+    schema: z.object({
+      orderNumber: z.string().describe('Nomor pesanan, misalnya ORD-20261204-ABCDEF.'),
+      customerPhone: z.string().optional().describe('Nomor HP/WhatsApp pelanggan.'),
+    }),
+  },
+]
+
+const CREATE_ORDER_TOOL_SPEC = {
+  name: 'create_order_draft',
+  description:
+    'Buat draf pesanan baru ke antrean depot jika pelanggan sudah memberi data lengkap: nama, nomor HP/WA (kecuali sudah terdeteksi dari chat WA/Telegram), jumlah & produk, metode terima (PICKUP/DELIVERY + alamat jika DELIVERY), dan metode bayar (TUNAI/NON_TUNAI).',
+  schema: z.object({
+    customerName: z.string(),
+    customerPhone: z.string().optional(),
+    fulfillmentType: z.enum(['PICKUP', 'DELIVERY']),
+    address: z.string().optional(),
+    paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']),
+    deliveryDistanceKm: z.number().optional(),
+    notes: z.string().optional(),
+    items: z.array(
+      z.object({
+        productId: z.string().optional(),
+        productName: z.string().optional(),
+        quantity: z.number().int(),
+      }),
+    ),
+  }),
+}
+
+/**
+ * Bangun instance LangChain DynamicStructuredTool untuk node ToolNode / agent LangGraph.
+ */
+export function createDepotLangChainTools(context = {}, { allowOrderCreation = true } = {}) {
+  const specs = allowOrderCreation ? [...BASE_TOOL_SPECS, CREATE_ORDER_TOOL_SPEC] : BASE_TOOL_SPECS
+
+  return specs.map((spec) =>
+    tool(async (input) => JSON.stringify(await executeAgentTool(spec.name, input, context)), {
+      name: spec.name,
+      description: spec.description,
+      schema: spec.schema,
+    }),
+  )
+}
+
 export function getAgentTools({ allowOrderCreation = true } = {}) {
-  const tools = [
-    {
-      type: 'function',
-      function: {
-        name: 'get_depot_catalog',
-        description:
-          'Ambil profil depot resmi, daftar produk/layanan aktif beserta harga terbaru, jam operasional, dan ongkos kirim.',
-        parameters: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'get_water_quality_status',
-        description:
-          'Ambil hasil pemeriksaan kualitas air terakhir (pH, TDS, inspeksi visual foto, status aman/waspada) serta status kapasitas filter depot.',
-        parameters: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'estimate_delivery_eta',
-        description:
-          'Hitung estimasi waktu pengantaran galon dalam menit menggunakan model ML ETA berdasarkan jarak (km), jumlah galon, dan cuaca.',
-        parameters: {
-          type: 'object',
-          properties: {
-            distanceKm: {
-              type: 'number',
-              description: 'Perkiraan jarak antar dari depot dalam kilometer (0.5 - 30).',
-            },
-            quantity: {
-              type: 'integer',
-              description: 'Total jumlah galon yang dipesan.',
-            },
-            weather: {
-              type: 'string',
-              enum: ['Clear', 'Rainy', 'Foggy', 'Windy'],
-              description: 'Kondisi cuaca saat ini.',
-            },
-          },
-          required: ['distanceKm'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'check_order_status',
-        description:
-          'Periksa status pesanan dan status pembayaran pelanggan berdasarkan nomor pesanan (dan nomor HP/WA untuk verifikasi privasi).',
-        parameters: {
-          type: 'object',
-          properties: {
-            orderNumber: {
-              type: 'string',
-              description: 'Nomor pesanan, misalnya ORD-20261204-ABCDEF.',
-            },
-            customerPhone: {
-              type: 'string',
-              description: 'Nomor HP/WhatsApp pelanggan.',
-            },
-          },
-          required: ['orderNumber'],
-        },
-      },
-    },
-  ]
-
-  if (allowOrderCreation) {
-    tools.push({
-      type: 'function',
-      function: {
-        name: 'create_order_draft',
-        description:
-          'Buat draf pesanan baru ke antrean depot jika pelanggan sudah memberi data lengkap: nama, nomor HP/WA (kecuali sudah terdeteksi dari chat WA/Telegram), jumlah & produk, metode terima (PICKUP/DELIVERY + alamat jika DELIVERY), dan metode bayar (TUNAI/NON_TUNAI).',
-        parameters: {
-          type: 'object',
-          properties: {
-            customerName: { type: 'string' },
-            customerPhone: { type: 'string' },
-            fulfillmentType: { type: 'string', enum: ['PICKUP', 'DELIVERY'] },
-            address: { type: 'string' },
-            paymentMethod: { type: 'string', enum: ['TUNAI', 'NON_TUNAI'] },
-            deliveryDistanceKm: { type: 'number' },
-            notes: { type: 'string' },
-            items: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  productId: { type: 'string' },
-                  productName: { type: 'string' },
-                  quantity: { type: 'integer' },
-                },
-                required: ['quantity'],
-              },
-            },
-          },
-          required: ['customerName', 'fulfillmentType', 'paymentMethod', 'items'],
-        },
-      },
-    })
-  }
-
-  return tools
+  return createDepotLangChainTools({}, { allowOrderCreation }).map((lcTool) =>
+    convertToOpenAITool(lcTool),
+  )
 }
 
 export async function executeAgentTool(name, rawArgs, context = {}) {

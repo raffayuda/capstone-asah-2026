@@ -1,3 +1,4 @@
+import { ChatOpenAI } from '@langchain/openai'
 import axios from 'axios'
 
 import { env } from '../../config/env.js'
@@ -5,27 +6,43 @@ import { ApiError } from '../errors.js'
 import { isAiEnabled } from './settings.js'
 
 /**
- * Klien OpenRouter.
+ * Klien & factory model OpenRouter.
  *
  * Model TIDAK di-hardcode: `model` dikirim dari pemanggil, sehingga owner dapat
  * berganti model (atau menempelkan ID model apa pun dari OpenRouter) lewat
  * pengaturan di dashboard tanpa mengubah kode.
  */
 
-function authHeaders() {
-  const headers = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-  }
-
+export function buildOpenRouterHeaders() {
+  const headers = {}
   if (env.OPENROUTER_APP_URL?.trim()) headers['HTTP-Referer'] = env.OPENROUTER_APP_URL.trim()
   if (env.OPENROUTER_APP_NAME?.trim()) headers['X-Title'] = env.OPENROUTER_APP_NAME.trim()
-
   return headers
 }
 
-function mapUpstreamError(status, body) {
+export function createOpenRouterChatModel({ model, temperature, maxTokens }) {
+  return new ChatOpenAI({
+    model: model || env.OPENROUTER_MODEL || 'openrouter/free',
+    apiKey: env.OPENROUTER_API_KEY,
+    temperature: temperature ?? 0.3,
+    maxTokens: Math.max(Number(maxTokens) || 1000, 1000),
+    maxRetries: 0,
+    timeout: env.OPENROUTER_TIMEOUT_MS,
+    configuration: {
+      baseURL: env.OPENROUTER_BASE_URL.replace(/\/$/, ''),
+      defaultHeaders: buildOpenRouterHeaders(),
+    },
+    modelKwargs: {
+      include_reasoning: false,
+    },
+  })
+}
+
+export function getUpstreamHttpStatus(error) {
+  return error?.status ?? error?.response?.status ?? null
+}
+
+function mapUpstreamStatus(status, body) {
   let detail = ''
   if (body && typeof body === 'object') {
     detail = body?.error?.message || body?.message || ''
@@ -77,6 +94,33 @@ function mapUpstreamError(status, body) {
   )
 }
 
+export function mapOpenRouterError(error) {
+  if (error instanceof ApiError) return error
+
+  const status = getUpstreamHttpStatus(error)
+  if (status) {
+    const body = error?.response?.data ?? error?.error ?? { message: error?.message }
+    return mapUpstreamStatus(status, body)
+  }
+
+  const msg = String(error?.message || '')
+  if (
+    error?.code === 'ECONNABORTED' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.name === 'APIConnectionTimeoutError' ||
+    /timed out|timeout/i.test(msg)
+  ) {
+    return new ApiError(
+      504,
+      'AI_TIMEOUT',
+      'Model generatif tidak merespons tepat waktu. Coba lagi atau ganti model yang lebih cepat.',
+    )
+  }
+
+  console.error('[openrouter client error]:', msg, error?.cause || '')
+  return new ApiError(502, 'AI_UNREACHABLE', `Tidak dapat menghubungi OpenRouter: ${msg}`)
+}
+
 export async function listModels() {
   try {
     const headers = { Accept: 'application/json' }
@@ -107,7 +151,7 @@ export async function listModels() {
     })
   } catch (error) {
     if (error instanceof ApiError) throw error
-    if (error?.response) throw mapUpstreamError(error.response.status, error.response.data)
+    if (error?.response) throw mapUpstreamStatus(error.response.status, error.response.data)
     if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
       throw new ApiError(504, 'AI_TIMEOUT', 'Daftar model OpenRouter tidak merespons tepat waktu.')
     }
@@ -115,7 +159,7 @@ export async function listModels() {
   }
 }
 
-function cleanResponseText(rawText) {
+export function cleanResponseText(rawText) {
   let content = String(rawText ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
   if (/^Here'?s a thinking process:/i.test(content)) {
     const parts = content.split(/(?:final answer|draft response|jawaban akhir|response:)/i)
@@ -129,188 +173,7 @@ function cleanResponseText(rawText) {
   return content || String(rawText ?? '').trim()
 }
 
-export async function chatCompletion({
-  model,
-  messages,
-  temperature,
-  maxTokens,
-  tools = null,
-  onToolCall = null,
-  maxSteps = 4,
-}) {
-  if (!isAiEnabled()) {
-    throw new ApiError(
-      503,
-      'AI_NOT_CONFIGURED',
-      'Model generatif belum dikonfigurasi. Isi OPENROUTER_API_KEY di environment backend.',
-    )
-  }
-
-  const primaryModel = model || env.OPENROUTER_MODEL || 'openrouter/free'
-  const fallbackModel = 'openrouter/free'
-
-  async function requestUpstream({ targetModel, conversation, activeTools }) {
-    try {
-      const body = {
-        model: targetModel,
-        messages: conversation,
-        temperature: temperature ?? 0.3,
-        max_tokens: Math.max(Number(maxTokens) || 1000, 1000),
-        include_reasoning: false,
-      }
-      if (Array.isArray(activeTools) && activeTools.length > 0) {
-        body.tools = activeTools
-        body.tool_choice = 'auto'
-      }
-
-      const response = await axios.post(
-        `${env.OPENROUTER_BASE_URL.replace(/\/$/, '')}/chat/completions`,
-        body,
-        {
-          headers: authHeaders(),
-          timeout: env.OPENROUTER_TIMEOUT_MS,
-        },
-      )
-
-      return response.data
-    } catch (error) {
-      if (error instanceof ApiError) throw error
-      if (error?.response) throw mapUpstreamError(error.response.status, error.response.data)
-      console.error('[openrouter axios error]:', error?.message, error?.cause)
-      if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
-        throw new ApiError(
-          504,
-          'AI_TIMEOUT',
-          'Model generatif tidak merespons tepat waktu. Coba lagi atau ganti model yang lebih cepat.',
-        )
-      }
-      throw new ApiError(
-        502,
-        'AI_UNREACHABLE',
-        `Tidak dapat menghubungi OpenRouter: ${error?.message || ''}`,
-      )
-    }
-  }
-
-  async function executeCall(targetModel) {
-    const conversation = [...messages]
-    const executedTools = []
-    let useTools = Array.isArray(tools) && tools.length > 0 && typeof onToolCall === 'function'
-    let lastPayload = null
-
-    for (let step = 0; step < maxSteps; step += 1) {
-      const isFinalBudgetStep = step === maxSteps - 1
-      let payload
-
-      try {
-        payload = await requestUpstream({
-          targetModel,
-          conversation,
-          activeTools: useTools && !isFinalBudgetStep ? tools : null,
-        })
-      } catch (error) {
-        // Jika provider/model gratis menolak parameter `tools` (400/404/502),
-        // fallback mulus ke pemanggilan tanpa tools agar chatbot tetap menjawab.
-        if (useTools && error instanceof ApiError && [400, 404, 502].includes(error.status)) {
-          useTools = false
-          payload = await requestUpstream({
-            targetModel,
-            conversation,
-            activeTools: null,
-          })
-        } else {
-          throw error
-        }
-      }
-
-      lastPayload = payload
-      const choice = payload?.choices?.[0]
-      const assistantMessage = choice?.message
-      const toolCalls = Array.isArray(assistantMessage?.tool_calls)
-        ? assistantMessage.tool_calls
-        : []
-
-      if (useTools && toolCalls.length > 0 && !isFinalBudgetStep) {
-        conversation.push({
-          role: 'assistant',
-          content: assistantMessage.content ?? null,
-          tool_calls: toolCalls,
-        })
-
-        for (const tc of toolCalls) {
-          const fnName = tc?.function?.name
-          const fnArgs = tc?.function?.arguments
-          const toolResult = await onToolCall(fnName, fnArgs)
-          executedTools.push({
-            name: fnName,
-            ok: toolResult?.ok !== false,
-          })
-          conversation.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            content: JSON.stringify(toolResult),
-          })
-        }
-        continue
-      }
-
-      const rawText = assistantMessage?.content || assistantMessage?.reasoning
-      if (!rawText || typeof rawText !== 'string') {
-        throw new ApiError(
-          502,
-          'AI_EMPTY_RESPONSE',
-          'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
-        )
-      }
-
-      return {
-        content: cleanResponseText(rawText),
-        model: payload?.model ?? targetModel,
-        finishReason: choice?.finish_reason ?? null,
-        toolCalls: executedTools,
-        usage: payload?.usage
-          ? {
-              promptTokens: payload.usage.prompt_tokens ?? null,
-              completionTokens: payload.usage.completion_tokens ?? null,
-              totalTokens: payload.usage.total_tokens ?? null,
-            }
-          : null,
-      }
-    }
-
-    const fallbackText =
-      lastPayload?.choices?.[0]?.message?.content ||
-      lastPayload?.choices?.[0]?.message?.reasoning
-    if (!fallbackText) {
-      throw new ApiError(
-        502,
-        'AI_EMPTY_RESPONSE',
-        'Model generatif tidak mengembalikan jawaban. Coba lagi atau ganti model.',
-      )
-    }
-
-    return {
-      content: cleanResponseText(fallbackText),
-      model: lastPayload?.model ?? targetModel,
-      finishReason: lastPayload?.choices?.[0]?.finish_reason ?? null,
-      toolCalls: executedTools,
-      usage: null,
-    }
-  }
-
-  try {
-    return await executeCall(primaryModel)
-  } catch (error) {
-    // Jika model utama gagal (empty response, timeout, credit, not found, atau provider down),
-    // coba otomatis dengan model fallback aman agar bot WA tetap menjawab lancar.
-    if (primaryModel !== fallbackModel) {
-      console.warn(`[ai] model ${primaryModel} gagal (${error.message}), mencoba fallback ke ${fallbackModel}...`)
-      try {
-        return await executeCall(fallbackModel)
-      } catch (fallbackError) {
-        console.error(`[ai] model fallback ${fallbackModel} juga gagal:`, fallbackError.message)
-      }
-    }
-    throw error
-  }
+export async function chatCompletion(options) {
+  const { runLangGraphReasoningLoop } = await import('./langgraph-agent.js')
+  return runLangGraphReasoningLoop(options)
 }

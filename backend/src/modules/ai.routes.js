@@ -40,6 +40,7 @@ router.get(
     res.json({
       data: {
         provider: 'openrouter',
+        engine: 'langgraph',
         enabled: isAiEnabled(),
         apiKeyConfigured: isAiEnabled(),
         model: settings.model,
