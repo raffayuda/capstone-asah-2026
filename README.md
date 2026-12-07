@@ -28,7 +28,7 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
   1. **NLP Intent Classifier** (`TfidfVectorizer` word 1–2 + `LogisticRegression`, Accuracy/Macro-F1 `0.9619` pada test set, `0.8426` pada holdout)
   2. **Delivery ETA Regression** (`Ridge`, MAE `6.068` menit, $R^2$ `0.8211`, dataset Kaggle [`denkuznetz/food-delivery-time-prediction`](https://www.kaggle.com/datasets/denkuznetz/food-delivery-time-prediction) Apache 2.0)
   3. **Water Potability Tabular** (`ExtraTrees`, ROC AUC `0.6733`, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
-  4. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi + `SVM RBF`, Accuracy `100,0%`, ROC AUC `1,0` pada `73` test murni; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
+  4. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi + `Logistic Regression` berdasar seleksi *cross-dataset* `Kaggle ↔ Roboflow`: Mean Cross Macro-F1 `67,66%`, Mean ROC-AUC `92,91%`, Internal Test Acc `98,63%` pada `73` test; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
 
 ---
 

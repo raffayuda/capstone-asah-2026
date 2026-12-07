@@ -10,9 +10,9 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
-| **Backend REST API & AI** | `cd backend && npm test` | **67 / 67 Lulus (0 gagal, 0 skip)** — 18 suite (`197,2 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, Vision AI, ML Proxy |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`4,99 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision SVM RBF 100% pada 73 foto uji`), preprocessing & threshold |
-| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,32 dtk`)** — `2.209` modul | Kompilasi Vite + React 19 + Tailwind tanpa error |
+| **Backend REST API & AI** | `cd backend && npm test` | **67 / 67 Lulus (0 gagal, 0 skip)** — 18 suite (`99,4 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, Vision AI, ML Proxy |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`4,10 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via seleksi cross-dataset Kaggle↔Roboflow: Cross Mean F1 67,66% / AUC 92,91% & Test Int. 98,63% + similarity_audit`), preprocessing & threshold |
+| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,37 dtk`)** — `2.209` modul | Kompilasi Vite + React 19 + Tailwind tanpa error |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
 
@@ -78,7 +78,7 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 
 - **Hasil Uji Pytest Layanan Model:** **24 / 24 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
   - `tests/test_api.py` (`14/14`): `GET /` (overview API), `/health`, `/model-info`, `/classify` pada ke-6 kategori label, penolakan input kosong/spasi/`>500` char/`422`, dan respons `503` bila model hilang.
-  - `tests/test_depot_ml.py` (`3/3`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi aktif), `/predict-delivery-eta` (jarak jauh+hujan+macet menghasilkan menit lebih tinggi dari jarak dekat+cerah), dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
+  - `tests/test_depot_ml.py` (`3/3`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi, `selection_criterion: cross_dataset_mean_macro_f1`, `cross_dataset_metrics`, & `similarity_audit` aktif), `/predict-delivery-eta` (jarak jauh+hujan+macet menghasilkan menit lebih tinggi dari jarak dekat+cerah), dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
   - `tests/test_model_service.py` (`7/7`): Validasi threshold (`0.60`, `0.999`, `0.0`), pengurutan alternatif, dan normalisasi input.
 - **Uji Panggilan Live Production Render (`https://capstone-asah-2026-model.onrender.com`):**
   - `GET /health` -> `{"status": "ok", "model_loaded": true, "model_version": "0.1.0", "depot_models_loaded": {"delivery_eta": true, "water_tabular": true, "water_image": true}}`
@@ -119,10 +119,10 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 > node --test --test-concurrency=1 "tests/*.test.js"
 
 ▶ Agentic Tool-Calling Loop
-  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (763.9605ms)
-  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (134.9626ms)
-  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1574.4744ms)
-✔ Agentic Tool-Calling Loop (2478.5043ms)
+  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (468.2694ms)
+  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (26.891ms)
+  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1016.3437ms)
+✔ Agentic Tool-Calling Loop (1513.577ms)
 
 ▶ status AI (2/2 lulus)
 ▶ pengaturan model AI (4/4 lulus)
@@ -149,7 +149,7 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 197189.759
+ℹ duration_ms 99379.6231
 ```
 
 ### Python ML & NLP Service (`pytest -v` — 24 / 24 Lulus)
@@ -167,7 +167,7 @@ tests\test_api.py ..............                                         [ 58%]
 tests\test_depot_ml.py ...                                               [ 70%]
 tests\test_model_service.py .......                                      [100%]
 
-============================= 24 passed in 4.99s ==============================
+============================= 24 passed in 4.10s ==============================
 ```
 
 ### Frontend Web Build (`vite build`)
@@ -182,5 +182,5 @@ transforming...
 dist/index.html                1.00 kB │ gzip:   0.49 kB
 dist/assets/index-DvNnpEj8.css 88.41 kB │ gzip:  26.60 kB
 dist/assets/index-BEDfeKz2.js 1,023.44 kB │ gzip: 301.44 kB
-✓ built in 1.32s
+✓ built in 1.37s
 ```
