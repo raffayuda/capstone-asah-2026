@@ -11,7 +11,7 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
 | **Backend REST API & AI** | `cd backend && npm test` | **67 / 67 Lulus (0 gagal, 0 skip)** — 18 suite (`197,2 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, Vision AI, ML Proxy |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **23 / 23 Lulus (0 gagal, 0 skip)** (`14,1 dtk`) | Kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`), preprocessing & threshold |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`7,68 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`), preprocessing & threshold |
 | **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,32 dtk`)** — `2.209` modul | Kompilasi Vite + React 19 + Tailwind tanpa error |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
@@ -76,8 +76,8 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 
 ## Layanan ML FastAPI dan Build Web
 
-- **Hasil Uji Pytest Layanan Model:** **23 / 23 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
-  - `tests/test_api.py` (`13/13`): `/health`, `/model-info`, `/classify` pada ke-6 kategori label, penolakan input kosong/spasi/`>500` char/`422`, dan respons `503` bila model hilang.
+- **Hasil Uji Pytest Layanan Model:** **24 / 24 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
+  - `tests/test_api.py` (`14/14`): `GET /` (overview API), `/health`, `/model-info`, `/classify` pada ke-6 kategori label, penolakan input kosong/spasi/`>500` char/`422`, dan respons `503` bila model hilang.
   - `tests/test_depot_ml.py` (`3/3`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi aktif), `/predict-delivery-eta` (jarak jauh+hujan+macet menghasilkan menit lebih tinggi dari jarak dekat+cerah), dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
   - `tests/test_model_service.py` (`7/7`): Validasi threshold (`0.60`, `0.999`, `0.0`), pengurutan alternatif, dan normalisasi input.
 - **Uji Panggilan Live Production Render (`https://capstone-asah-2026-model.onrender.com`):**
@@ -152,7 +152,7 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ℹ duration_ms 197189.759
 ```
 
-### Python ML & NLP Service (`pytest -v` — 23 / 23 Lulus)
+### Python ML & NLP Service (`pytest -v` — 24 / 24 Lulus)
 
 ```text
 ============================= test session starts =============================
@@ -161,13 +161,13 @@ rootdir: C:\mycode\capstone-dicoding\services\message-classifier
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.15.1, platformdirs-4.14.9
-collected 23 items
+collected 24 items
 
-tests\test_api.py .............                                          [ 56%]
-tests\test_depot_ml.py ...                                               [ 69%]
+tests\test_api.py ..............                                         [ 58%]
+tests\test_depot_ml.py ...                                               [ 70%]
 tests\test_model_service.py .......                                      [100%]
 
-============================= 23 passed in 14.10s =============================
+============================= 24 passed in 7.68s ==============================
 ```
 
 ### Frontend Web Build (`vite build`)
