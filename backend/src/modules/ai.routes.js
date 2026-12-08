@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { Router } from 'express'
+import multer from 'multer'
 import { z } from 'zod'
 
 import { env } from '../config/env.js'
@@ -9,11 +10,22 @@ import { respondToMessage } from '../lib/ai/chat.js'
 import { listAiInteractions } from '../lib/ai/history.js'
 import { listModels } from '../lib/ai/openrouter.js'
 import { getRagStatus, syncRagIndex } from '../lib/ai/rag.js'
+import {
+  MAX_RAG_DOC_BYTES,
+  createRagDocument,
+  deleteRagDocument,
+  listRagDocuments,
+} from '../lib/ai/rag-documents.js'
 import { getAiSettings, getEnvDefaults, isAiEnabled, saveAiSettings } from '../lib/ai/settings.js'
 import { asyncHandler } from '../lib/http.js'
 import { validate } from '../lib/validate.js'
 
 const router = Router()
+
+const uploadRagDoc = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_RAG_DOC_BYTES, files: 1 },
+}).single('file')
 
 const chatSchema = z.object({
   message: z.string().trim().min(1, 'Pesan tidak boleh kosong.').max(1000, 'Pesan maksimal 1000 karakter.'),
@@ -189,6 +201,41 @@ router.post(
   requireRole('OWNER'),
   asyncHandler(async (req, res) => {
     const result = await syncRagIndex({ force: true })
+    res.json({ data: result })
+  }),
+)
+
+router.get(
+  '/ai/rag/documents',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const items = await listRagDocuments()
+    res.json({ data: { items } })
+  }),
+)
+
+router.post(
+  '/ai/rag/documents',
+  requireAuth,
+  requireRole('OWNER'),
+  uploadRagDoc,
+  asyncHandler(async (req, res) => {
+    const result = await createRagDocument({
+      title: req.body?.title,
+      rawText: req.body?.content,
+      file: req.file ?? null,
+      uploadedById: req.auth.user.id,
+    })
+    res.status(201).json({ data: result })
+  }),
+)
+
+router.delete(
+  '/ai/rag/documents/:id',
+  requireAuth,
+  requireRole('OWNER'),
+  asyncHandler(async (req, res) => {
+    const result = await deleteRagDocument(req.params.id)
     res.json({ data: result })
   }),
 )

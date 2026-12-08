@@ -35,8 +35,56 @@ export function cosineSimilarity(vecA, vecB) {
   return denom > 0 ? dot / denom : 0
 }
 
+export function splitTextIntoChunks(
+  text,
+  { chunkSize = 700, overlap = 100, maxChunks = 40 } = {},
+) {
+  const clean = String(text ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 30000)
+
+  if (!clean) return []
+  if (clean.length <= chunkSize) return [clean]
+
+  const chunks = []
+  let start = 0
+
+  while (start < clean.length && chunks.length < maxChunks) {
+    let end = Math.min(start + chunkSize, clean.length)
+    if (end < clean.length) {
+      const slice = clean.slice(start, end)
+      const minSnap = Math.floor(chunkSize * 0.55)
+      const candidates = [
+        slice.lastIndexOf('\n\n'),
+        slice.lastIndexOf('\n'),
+        slice.lastIndexOf('. '),
+        slice.lastIndexOf(' '),
+      ]
+      const snap = candidates.find((idx) => idx >= minSnap)
+      if (snap !== undefined && snap > 0) {
+        end = start + snap + (slice[snap] === '.' ? 1 : 0)
+      }
+    }
+
+    const piece = clean.slice(start, end).trim()
+    if (piece) chunks.push(piece)
+    if (end >= clean.length) break
+    start = Math.max(start + 1, end - overlap)
+  }
+
+  return chunks
+}
+
 export function buildKnowledgeChunks(knowledge) {
-  const { profile, products = [], faqs = [], latestWaterCheck } = knowledge || {}
+  const {
+    profile,
+    products = [],
+    faqs = [],
+    latestWaterCheck,
+    customDocuments = [],
+  } = knowledge || {}
   const chunks = []
 
   const profileLines = []
@@ -123,18 +171,36 @@ export function buildKnowledgeChunks(knowledge) {
     })
   }
 
+  for (let i = 0; i < customDocuments.length; i += 1) {
+    const doc = customDocuments[i]
+    const docId = doc.id || `doc_${i}`
+    const pieces = splitTextIntoChunks(doc.content)
+    for (let j = 0; j < pieces.length; j += 1) {
+      const piece = pieces[j]
+      const title = pieces.length > 1 ? `${doc.title} (Bagian ${j + 1}/${pieces.length})` : doc.title
+      chunks.push({
+        id: `DOC:${docId}:${j}`,
+        sourceType: 'DOCUMENT',
+        sourceId: docId,
+        title,
+        content: piece,
+        contentHash: sha256(`DOCUMENT|${title}|${piece}`),
+      })
+    }
+  }
+
   return chunks
 }
 
 function getSourceTypesForIntent(label) {
   if (label === 'harga_produk' || label === 'pemesanan') {
-    return ['PRODUCT', 'PROFILE', 'HOURS', 'FAQ']
+    return ['PRODUCT', 'PROFILE', 'HOURS', 'FAQ', 'DOCUMENT']
   }
   if (label === 'jam_operasional') {
-    return ['HOURS', 'PROFILE']
+    return ['HOURS', 'PROFILE', 'DOCUMENT']
   }
   if (label === 'keluhan') {
-    return ['FAQ', 'PROFILE', 'WATER_CHECK']
+    return ['FAQ', 'PROFILE', 'WATER_CHECK', 'DOCUMENT']
   }
   return null
 }

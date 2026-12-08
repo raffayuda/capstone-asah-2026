@@ -30,6 +30,7 @@ model User {
   verifiedOrderProofs OrderPaymentProof[] @relation("VerifiedOrderProofs")
   waterQualityChecks WaterQualityCheck[] @relation("WaterQualityChecks")
   aiInteractionLogs  AiInteractionLog[]  @relation("AiInteractionLogs")
+  ragDocuments       AiCustomDocument[]  @relation("UploadedRagDocuments")
 }
 
 model Session {
@@ -528,4 +529,22 @@ model AiInteractionLog {
   @@index([channel, createdAt])
   @@index([sessionId, createdAt])
   @@index([userId, createdAt])
+}
+
+/// Dokumen pengetahuan kustom yang diunggah owner untuk sistem RAG (PDF, TXT, MD, CSV, atau teks).
+model AiCustomDocument {
+  id           String   @id @default(cuid())
+  title        String
+  fileName     String?
+  mimeType     String   @default("text/plain")
+  content      String
+  chunkCount   Int      @default(0)
+  isActive     Boolean  @default(true)
+  uploadedById String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  uploadedBy User? @relation("UploadedRagDocuments", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([isActive, createdAt])
 }

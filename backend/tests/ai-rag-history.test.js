@@ -11,11 +11,15 @@ let faissState = { indexed: false, version_hash: null, dimension: null, chunks: 
 let faissHealthy = true
 let lastSystemPrompt = ''
 
+const MINI_TEST_PDF = Buffer.from(
+  '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length 65>>stream\nBT /F1 12 Tf 72 720 Td (SOP garansi galon Tirta Mandiri berlaku 24 jam) Tj ET\nendstream\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000056 00000 n \n0000000111 00000 n \n0000000226 00000 n \n0000000294 00000 n \ntrailer<</Size 6/Root 1 0 R>>\nstartxref\n409\n%%EOF',
+)
+
 function embedTextVector(text) {
   const lower = String(text ?? '').toLowerCase()
   if (/harga|galon|isi ulang|produk|ro|bio/.test(lower)) return [1, 0, 0, 0]
   if (/buka|tutup|jam|minggu|senin|operasional/.test(lower)) return [0, 1, 0, 0]
-  if (/bocor|rusak|keluhan|komplain|tukar/.test(lower)) return [0, 0, 1, 0]
+  if (/bocor|rusak|keluhan|komplain|tukar|garansi|sop/.test(lower)) return [0, 0, 1, 0]
   return [0, 0, 0, 1]
 }
 
@@ -187,7 +191,12 @@ const { default: request } = await import('supertest')
 const { createApp } = await import('../src/app.js')
 const { prisma } = await import('../src/lib/prisma.js')
 const { createInternalUser } = await import('../src/lib/auth-config.js')
-const { buildKnowledgeChunks, cosineSimilarity, retrieveRagContext } = await import('../src/lib/ai/rag.js')
+const {
+  buildKnowledgeChunks,
+  cosineSimilarity,
+  retrieveRagContext,
+  splitTextIntoChunks,
+} = await import('../src/lib/ai/rag.js')
 
 const app = createApp()
 
@@ -209,6 +218,7 @@ const staffAccount = {
 
 let accounts
 let originalChunks = []
+const createdDocIds = []
 
 before(async () => {
   originalChunks = await prisma.aiKnowledgeChunk.findMany()
@@ -218,6 +228,9 @@ before(async () => {
 })
 
 after(async () => {
+  if (createdDocIds.length > 0) {
+    await prisma.aiCustomDocument.deleteMany({ where: { id: { in: createdDocIds } } }).catch(() => {})
+  }
   await prisma.aiInteractionLog.deleteMany({
     where: {
       OR: [
@@ -331,5 +344,65 @@ describe('RAG Embedding, FAISS, AI History & ML Overview', () => {
     assert.equal(res.body.data.online, true)
     assert.equal(res.body.data.intent.selected_model, 'tfidf_word12_logreg')
     assert.equal(res.body.data.depot.water_image.selected_model, 'logistic_regression')
+  })
+
+  test('owner mengunggah dokumen teks/PDF ke Knowledge Base RAG, di-chunk ke FAISS, dan dihapus bersih', async () => {
+    const longParagraph = Array.from(
+      { length: 22 },
+      (_, idx) => `Bagian ${idx + 1}: Prosedur uji laboratorium dan sanitasi filter RO Tirta Mandiri.`,
+    ).join(' ')
+    const chunks = splitTextIntoChunks(longParagraph, { chunkSize: 300, overlap: 60 })
+    assert.ok(chunks.length >= 3)
+
+    const staffAgent = request.agent(app)
+    await staffAgent.post('/api/auth/sign-in/email').send({ email: staffAccount.email, password: staffAccount.password }).expect(200)
+    await staffAgent
+      .post('/api/ai/rag/documents')
+      .send({ title: 'SOP Kasir Dilarang', content: 'Isi dokumen minimal dua puluh karakter.' })
+      .expect(403)
+
+    const ownerAgent = request.agent(app)
+    await ownerAgent.post('/api/auth/sign-in/email').send({ email: ownerAccount.email, password: ownerAccount.password }).expect(200)
+
+    await ownerAgent
+      .post('/api/ai/rag/documents')
+      .attach('file', Buffer.from('NOT_A_PDF'), { filename: 'palsu.pdf', contentType: 'application/pdf' })
+      .field('title', 'PDF Palsu')
+      .expect(422)
+
+    const pdfUpload = await ownerAgent
+      .post('/api/ai/rag/documents')
+      .attach('file', MINI_TEST_PDF, { filename: 'sop-garansi.pdf', contentType: 'application/pdf' })
+      .field('title', 'SOP Garansi PDF')
+      .expect(201)
+
+    const pdfDoc = pdfUpload.body.data.document
+    createdDocIds.push(pdfDoc.id)
+    assert.equal(pdfDoc.mimeType, 'application/pdf')
+    assert.ok(pdfDoc.chunkCount >= 1)
+
+    const textUpload = await ownerAgent
+      .post('/api/ai/rag/documents')
+      .send({ title: 'Panduan Sanitasi RO', content: longParagraph })
+      .expect(201)
+
+    const textDoc = textUpload.body.data.document
+    createdDocIds.push(textDoc.id)
+    assert.ok(textDoc.chunkCount >= 2)
+
+    const listRes = await staffAgent.get('/api/ai/rag/documents').expect(200)
+    assert.ok(listRes.body.data.items.some((d) => d.id === pdfDoc.id))
+
+    const retrieval = await retrieveRagContext({
+      query: 'Bagaimana SOP garansi jika galon rusak?',
+      label: 'keluhan',
+    })
+    assert.equal(retrieval.usedRag, true)
+    assert.ok(retrieval.matches.some((m) => m.sourceType === 'DOCUMENT'))
+
+    await ownerAgent.delete(`/api/ai/rag/documents/${pdfDoc.id}`).expect(200)
+    await ownerAgent.delete(`/api/ai/rag/documents/${textDoc.id}`).expect(200)
+    const afterList = await staffAgent.get('/api/ai/rag/documents').expect(200)
+    assert.ok(!afterList.body.data.items.some((d) => d.id === pdfDoc.id || d.id === textDoc.id))
   })
 })

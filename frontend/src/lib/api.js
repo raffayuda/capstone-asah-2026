@@ -195,6 +195,7 @@ export const endpoints = {
   aiHistory: '/ai/history',
   aiRagStatus: '/ai/rag/status',
   aiRagReindex: '/ai/rag/reindex',
+  aiRagDocuments: '/ai/rag/documents',
   aiSettings: '/ai/settings',
   aiModels: '/ai/models',
   mlOverview: '/ml/overview',

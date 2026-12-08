@@ -22,7 +22,7 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
 
 - **Frontend:** React 19, Vite, Tailwind CSS, shadcn/ui-style components (`frontend/`)
 - **Backend API:** Node.js, Express, Better Auth (`OWNER` & `STAFF`), Prisma ORM + PostgreSQL (`backend/`)
-- **Agentic AI Chatbot & Vector RAG:** **LangGraph (`StateGraph`)** + `@langchain/openai` mengarah ke **OpenRouter** (`5` tools: `get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, `create_order_draft`), dilengkapi **sistem RAG** (embedding OpenRouter `nvidia/nemotron-3.5-embed-1b:free` + **FAISS `IndexFlatIP`** di FastAPI + fallback *cosine* tabel PostgreSQL `AiKnowledgeChunk`), **riwayat layanan Gen AI persisten** (`AiInteractionLog`), dan **halaman Analitik & Dasbor ML** (`/dashboard/analitik-ml` yang menyematkan Streamlit Cloud + metrik 4 model live)
+- **Agentic AI Chatbot & Vector RAG:** **LangGraph (`StateGraph`)** + `@langchain/openai` mengarah ke **OpenRouter** (`5` tools: `get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, `create_order_draft`), dilengkapi **sistem RAG lengkap** (unggah dokumen `.pdf`/`.txt`/`.md`/`.csv` atau teks + *overlapping text chunking* + embedding OpenRouter `nvidia/nemotron-3.5-embed-1b:free` + **FAISS `IndexFlatIP`** di FastAPI + fallback *cosine* tabel PostgreSQL `AiKnowledgeChunk`), **riwayat layanan Gen AI persisten** (`AiInteractionLog`), dan **halaman Analitik & Dasbor ML** (`/dashboard/analitik-ml` yang menyematkan Streamlit Cloud + metrik 4 model live)
 - **Vision AI Helper:** Analisa struk bukti pembayaran (`COCOK`, `NOMINAL_BEDA`, `BUKAN_STRUK`) dan inspeksi foto sampel air (`vision.js`)
 - **Layanan Machine Learning (FastAPI + scikit-learn + ONNX Runtime):**
   1. **NLP Intent Classifier** (`TfidfVectorizer` word 1–2 + `LogisticRegression`, Accuracy/Macro-F1 `0.9619` pada test set, `0.8426` pada holdout)
@@ -97,7 +97,7 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 ### 4. Pengujian & Dokumentasi Terkait
-- **Laporan Hasil Uji & Bukti Screenshot:** [docs/TEST-REPORT.md](docs/TEST-REPORT.md) *(ringkasan 72 tes backend, 25 tes pytest ML & FAISS RAG, build frontend, dan tangkapan layar aplikasi live)*
+- **Laporan Hasil Uji & Bukti Screenshot:** [docs/TEST-REPORT.md](docs/TEST-REPORT.md) *(ringkasan 73 tes backend, 25 tes pytest ML & FAISS RAG, build frontend, dan tangkapan layar aplikasi live)*
 - **Referensi API Lengkap:** [docs/API.md](docs/API.md)
 - **Alur Pesanan, QRIS Statis, & ML ETA:** [docs/ORDER-FLOW.md](docs/ORDER-FLOW.md)
 - **Setup Bot WhatsApp & Telegram:** [docs/WHATSAPP-SETUP.md](docs/WHATSAPP-SETUP.md)

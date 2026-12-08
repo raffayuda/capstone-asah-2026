@@ -58,7 +58,7 @@ export function formatOpeningHours(openingHours) {
 }
 
 export async function loadKnowledgeBase() {
-  const [profile, products, faqs, latestWaterCheck] = await Promise.all([
+  const [profile, products, faqs, latestWaterCheck, customDocuments] = await Promise.all([
     prisma.depotProfile.findUnique({ where: { id: 'depot' }, select: DEPOT_PROFILE_SELECT }),
     prisma.product.findMany({
       where: { isActive: true },
@@ -74,9 +74,16 @@ export async function loadKnowledgeBase() {
       orderBy: { checkedAt: 'desc' },
       select: { id: true, checkedAt: true, riskStatus: true, ph: true, tdsPpm: true },
     }),
+    prisma.aiCustomDocument?.findMany
+      ? prisma.aiCustomDocument.findMany({
+          where: { isActive: true },
+          select: { id: true, title: true, fileName: true, content: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : Promise.resolve([]),
   ])
 
-  return { profile, products, faqs, latestWaterCheck }
+  return { profile, products, faqs, latestWaterCheck, customDocuments }
 }
 
 function pickRelevantFaqs(message, faqs) {

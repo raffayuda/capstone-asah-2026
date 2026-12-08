@@ -10,9 +10,9 @@ Pengujian penuh dijalankan ulang secara berurutan pada **8 Desember 2026** setel
 
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
-| **Backend REST API & AI** | `cd backend && npm test` | **72 / 72 Lulus (0 gagal, 0 skip)** — 19 suite (`133,1 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, **RAG Embedding + FAISS + DB Fallback**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
+| **Backend REST API & AI** | `cd backend && npm test` | **73 / 73 Lulus (0 gagal, 0 skip)** — 19 suite (`120,1 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, **RAG Dokumen (PDF/TXT + Chunking + Embedding + FAISS + DB Fallback)**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
 | **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **25 / 25 Lulus (0 gagal, 0 skip)** (`6,44 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
-| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,08 dtk`)** — `2.210` modul | Kompilasi Vite + React 19 + Tailwind (termasuk `/dashboard/analitik-ml`, status RAG, & log AI) |
+| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`0,78 dtk`)** — `2.210` modul | Kompilasi Vite + React 19 + Tailwind (termasuk `/dashboard/analitik-ml`, unggah dokumen RAG, status FAISS, & log AI) |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
 
@@ -42,7 +42,7 @@ Pengujian penuh dijalankan ulang secara berurutan pada **8 Desember 2026** setel
 ## Chatbot LangGraph dan Uji Out-of-Context
 
 - **Hasil Uji LangGraph StateGraph:** **3 / 3 Lulus** ([`backend/tests/agent.test.js`](../backend/tests/agent.test.js))
-- **Hasil Uji Sistem RAG (FAISS + DB Fallback), AI History DB, & Proxy ML:** **5 / 5 Lulus** ([`backend/tests/ai-rag-history.test.js`](../backend/tests/ai-rag-history.test.js))
+- **Hasil Uji Sistem RAG (Upload PDF/Teks, Chunking, FAISS + DB Fallback), AI History DB, & Proxy ML:** **6 / 6 Lulus** ([`backend/tests/ai-rag-history.test.js`](../backend/tests/ai-rag-history.test.js))
 - **Hasil Uji Endpoint & Pengaturan AI:** **9 / 9 Lulus** ([`backend/tests/ai.test.js`](../backend/tests/ai.test.js))
 - **Hasil Uji 10 Pertanyaan Out-of-Context:** **10 / 10 Ditolak Sopan** (ringkasan penuh tersedia di [`README.md`](../README.md#uji-batasan-chatbot-out-of-context))
 - **Apa yang Dibuktikan:**
@@ -114,25 +114,26 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 
 ## Log Eksekusi Terminal Verbatim
 
-### Backend Node.js (`npm test` — 72 / 72 Lulus, 19 Suite)
+### Backend Node.js (`npm test` — 73 / 73 Lulus, 19 Suite)
 
 ```text
 > tirta-mandiri-backend@0.2.0 test
 > node --test --test-concurrency=1 "tests/*.test.js"
 
 ▶ Agentic Tool-Calling Loop
-  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (417.749ms)
-  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (43.972ms)
-  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1366.7569ms)
-✔ Agentic Tool-Calling Loop (1831.0302ms)
+  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (548.1039ms)
+  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (22.5756ms)
+  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1088.8742ms)
+✔ Agentic Tool-Calling Loop (1661.2062ms)
 
 ▶ RAG Embedding, FAISS, AI History & ML Overview
-  ✔ cosineSimilarity dan buildKnowledgeChunks bekerja deterministik (13.9532ms)
-  ✔ owner menyinkronkan indeks RAG ke FAISS dan tersimpan di PostgreSQL (2452.75ms)
-  ✔ chatbot dashboard memakai RAG FAISS dan menyimpan riwayat ke AiInteractionLog (1004.232ms)
-  ✔ routing keluhan, riwayat publik berbasis sessionId, dan fallback cosine DB (395.2255ms)
-  ✔ proxy /api/ml/overview mengembalikan info model dari layanan ML (372.2766ms)
-✔ RAG Embedding, FAISS, AI History & ML Overview (6080.9952ms)
+  ✔ cosineSimilarity dan buildKnowledgeChunks bekerja deterministik (4.3305ms)
+  ✔ owner menyinkronkan indeks RAG ke FAISS dan tersimpan di PostgreSQL (2265.6687ms)
+  ✔ chatbot dashboard memakai RAG FAISS dan menyimpan riwayat ke AiInteractionLog (1081.5933ms)
+  ✔ routing keluhan, riwayat publik berbasis sessionId, dan fallback cosine DB (413.648ms)
+  ✔ proxy /api/ml/overview mengembalikan info model dari layanan ML (322.5942ms)
+  ✔ owner mengunggah dokumen teks/PDF ke Knowledge Base RAG, di-chunk ke FAISS, dan dihapus bersih (3704.5135ms)
+✔ RAG Embedding, FAISS, AI History & ML Overview (8797.6082ms)
 
 ▶ status AI (2/2 lulus)
 ▶ pengaturan model AI (4/4 lulus)
@@ -152,14 +153,14 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ▶ penentuan maksud & balasan aturan (4/4 lulus)
 ▶ human handover & continuous order extraction (2/2 lulus)
 
-ℹ tests 72
+ℹ tests 73
 ℹ suites 19
-ℹ pass 72
+ℹ pass 73
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 133095.2978
+ℹ duration_ms 120132.1619
 ```
 
 ### Python ML & NLP Service (`pytest -v` — 25 / 25 Lulus)
@@ -191,7 +192,7 @@ vite v8.3.4 building client environment for production...
 transforming...
 ✓ 2210 modules transformed.
 dist/index.html                                                       1.00 kB │ gzip:   0.49 kB
-dist/assets/index-TKtgrrjC.css                                       88.96 kB │ gzip:  26.70 kB
-dist/assets/index-RKxjDswm.js                                     1,035.06 kB │ gzip: 304.59 kB
-✓ built in 1.08s
+dist/assets/index-B8o2aDTF.css                                       89.41 kB │ gzip:  26.75 kB
+dist/assets/index-WkMwRHbm.js                                     1,040.10 kB │ gzip: 305.82 kB
+✓ built in 0.78s
 ```
