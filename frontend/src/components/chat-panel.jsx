@@ -76,6 +76,11 @@ function ChatBubble({ message, showMeta }) {
                   : ''}
               </span>
             ) : null}
+            {message.rag?.usedRag ? (
+              <span className="border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-sky-800">
+                RAG: {message.rag.backend === 'faiss' ? 'FAISS' : 'Vector'} · {message.rag.matchCount} sumber
+              </span>
+            ) : null}
             {message.needsClarification ? (
               <span className="border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[9.5px] tracking-wide text-amber-800">
                 {CLARIFICATION_LABEL}
@@ -88,19 +93,76 @@ function ChatBubble({ message, showMeta }) {
   )
 }
 
+function getOrCreateSessionId(storageKey) {
+  if (!storageKey || typeof window === 'undefined') return null
+  try {
+    const existing = window.localStorage.getItem(storageKey)
+    if (existing && existing.length >= 8) return existing
+    const created =
+      typeof window.crypto?.randomUUID === 'function'
+        ? window.crypto.randomUUID()
+        : `ses_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+    window.localStorage.setItem(storageKey, created)
+    return created
+  } catch {
+    return null
+  }
+}
+
 export function ChatPanel({
   endpoint,
+  historyEndpoint = null,
+  sessionStorageKey = null,
   disabled = false,
   disabledReason,
   showMeta = false,
   emptyHint = 'Mulai percakapan dengan menulis pertanyaan tentang depot.',
   className,
   compact = false,
+  onReplySaved = null,
 }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [sessionId] = useState(() => getOrCreateSessionId(sessionStorageKey))
   const scrollRef = useRef(null)
+
+  useEffect(() => {
+    if (!historyEndpoint || !sessionId) return undefined
+    let active = true
+    api
+      .get(historyEndpoint, { params: { sessionId, limit: 20 } })
+      .then((res) => {
+        if (!active) return
+        const rows = res?.data?.items
+        if (!Array.isArray(rows) || rows.length === 0) return
+        const restored = []
+        for (const item of rows) {
+          if (item.userMessage) {
+            restored.push({ role: 'user', content: item.userMessage })
+          }
+          if (item.assistantReply && item.status !== 'ERROR') {
+            restored.push({
+              role: 'assistant',
+              content: item.assistantReply,
+              model: item.model ?? null,
+              toolCalls: Array.isArray(item.toolCalls) ? item.toolCalls : [],
+              classification: item.intentLabel
+                ? { available: true, label: item.intentLabel, confidence: item.intentConfidence }
+                : null,
+              rag: Array.isArray(item.ragSources) && item.ragSources.length
+                ? { usedRag: true, backend: item.engine?.includes('faiss') ? 'faiss' : 'vector', matchCount: item.ragSources.length }
+                : null,
+            })
+          }
+        }
+        if (restored.length > 0) setMessages(restored)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [historyEndpoint, sessionId])
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -121,7 +183,11 @@ export function ChatPanel({
     setSending(true)
 
     try {
-      const response = await api.post(endpoint, { message: value, history })
+      const response = await api.post(endpoint, {
+        message: value,
+        ...(sessionId ? { sessionId } : {}),
+        history,
+      })
       const data = response?.data ?? {}
 
       setMessages((previous) => [
@@ -132,9 +198,11 @@ export function ChatPanel({
           model: data.model ?? null,
           toolCalls: Array.isArray(data.toolCalls) ? data.toolCalls : [],
           classification: data.classification ?? null,
+          rag: data.rag ?? null,
           needsClarification: data.classification?.needsClarification ?? false,
         },
       ])
+      if (typeof onReplySaved === 'function') onReplySaved(data)
     } catch (caught) {
       setMessages((previous) => [
         ...previous,

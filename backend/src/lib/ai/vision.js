@@ -3,6 +3,7 @@ import axios from 'axios'
 import { env } from '../../config/env.js'
 import { getQrisMerchantName } from '../qris.js'
 import { formatRupiah } from './knowledge.js'
+import { recordAiInteraction } from './history.js'
 import { isAiEnabled } from './settings.js'
 
 const VISION_FALLBACK_MODELS = [
@@ -124,6 +125,7 @@ export async function describeWaterPhoto({ base64DataUrl, ph = null, tdsPpm = nu
     '}',
   ].join('\n')
 
+  const t0 = Date.now()
   const result = await callVisionModel({ prompt, base64DataUrl, maxTokens: 320, timeoutMs: 14000 })
   if (!result?.text) return null
 
@@ -131,6 +133,15 @@ export async function describeWaterPhoto({ base64DataUrl, ph = null, tdsPpm = nu
   if (parsed && typeof parsed === 'object' && typeof parsed.description === 'string') {
     const description = parsed.description.trim().slice(0, 500)
     if (!description) return null
+    await recordAiInteraction({
+      channel: 'VISION_WATER',
+      userMessage: `Inspeksi visual sampel air (pH=${ph ?? '-'}, TDS=${tdsPpm ?? '-'})`,
+      assistantReply: `[isWaterSample=${Boolean(parsed.isWaterSample)}] ${description}`,
+      model: result.model,
+      engine: 'openrouter_vision',
+      latencyMs: Date.now() - t0,
+      status: 'ANSWERED',
+    })
     return {
       isWaterSample: Boolean(parsed.isWaterSample),
       description,
@@ -143,6 +154,15 @@ export async function describeWaterPhoto({ base64DataUrl, ph = null, tdsPpm = nu
     /\b(bukan\s+(?:sampel\s+)?air|rapat\s+daring|tangkapan\s+layar|screenshot|selfie|wajah|orang|dokumen|struk)\b/i.test(
       text,
     )
+  await recordAiInteraction({
+    channel: 'VISION_WATER',
+    userMessage: `Inspeksi visual sampel air (pH=${ph ?? '-'}, TDS=${tdsPpm ?? '-'})`,
+    assistantReply: text,
+    model: result.model,
+    engine: 'openrouter_vision',
+    latencyMs: Date.now() - t0,
+    status: 'ANSWERED',
+  })
   return {
     isWaterSample: !looksNonWater,
     description: text,
@@ -175,11 +195,22 @@ export async function analyzePaymentProof({
     '}',
   ].join('\n')
 
+  const t0 = Date.now()
   const result = await callVisionModel({ prompt, base64DataUrl, maxTokens: 450, timeoutMs: 16000 })
   if (!result?.text) return null
 
   const parsed = extractJsonObject(result.text)
   if (!parsed || typeof parsed !== 'object') {
+    const noteText = `[Vision AI] ${result.text.replace(/\s+/g, ' ').slice(0, 220)}`
+    await recordAiInteraction({
+      channel: 'VISION_OCR',
+      userMessage: `OCR bukti pembayaran${orderNumber ? ` (${orderNumber})` : ''}`,
+      assistantReply: noteText,
+      model: result.model,
+      engine: 'openrouter_vision',
+      latencyMs: Date.now() - t0,
+      status: 'ANSWERED',
+    })
     return {
       isPaymentReceipt: true,
       matchStatus: 'PERLU_CEK',
@@ -188,7 +219,7 @@ export async function analyzePaymentProof({
       channel: null,
       statusText: null,
       model: result.model,
-      noteText: `[Vision AI] ${result.text.replace(/\s+/g, ' ').slice(0, 220)}`,
+      noteText,
     }
   }
 
@@ -245,6 +276,17 @@ export async function analyzePaymentProof({
     parts.push(`Mohon cek manual untuk ${orderNumber}`)
   }
 
+  const noteText = parts.join(' · ').slice(0, 290)
+  await recordAiInteraction({
+    channel: 'VISION_OCR',
+    userMessage: `OCR bukti pembayaran${orderNumber ? ` (${orderNumber})` : ''}`,
+    assistantReply: noteText,
+    model: result.model,
+    engine: 'openrouter_vision',
+    latencyMs: Date.now() - t0,
+    status: 'ANSWERED',
+  })
+
   return {
     isPaymentReceipt: isReceipt,
     matchStatus,
@@ -253,6 +295,6 @@ export async function analyzePaymentProof({
     channel,
     statusText,
     model: result.model,
-    noteText: parts.join(' · ').slice(0, 290),
+    noteText,
   }
 }

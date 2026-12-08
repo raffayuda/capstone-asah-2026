@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { env } from '../config/env.js'
 import { respondToMessage } from '../lib/ai/chat.js'
 import { isClassifierConfigured } from '../lib/ai/classifier.js'
+import { listAiInteractions } from '../lib/ai/history.js'
 import { isAiEnabled } from '../lib/ai/settings.js'
 import { estimateDeliveryEta } from '../lib/delivery-eta-service.js'
 import { ApiError } from '../lib/errors.js'
@@ -37,6 +38,7 @@ const router = Router()
 
 const publicChatSchema = z.object({
   message: z.string().trim().min(1, 'Pesan tidak boleh kosong.').max(500, 'Pesan maksimal 500 karakter.'),
+  sessionId: z.string().trim().max(100).optional(),
   history: z
     .array(
       z.object({
@@ -408,8 +410,26 @@ router.get(
         engine: 'langgraph',
         enabled: isAiEnabled(),
         classifierConfigured: isClassifierConfigured(),
+        ragEnabled: env.RAG_ENABLED,
       },
     })
+  }),
+)
+
+router.get(
+  '/ai/history',
+  asyncHandler(async (req, res) => {
+    const sessionId = String(req.query.sessionId ?? '').trim()
+    if (sessionId.length < 8) {
+      res.json({ data: { items: [] } })
+      return
+    }
+    const items = await listAiInteractions({
+      channel: 'WEB_PUBLIC',
+      sessionId,
+      limit: 20,
+    })
+    res.json({ data: { items: [...items].reverse() } })
   }),
 )
 
@@ -424,6 +444,10 @@ router.post(
     const result = await respondToMessage({
       text: req.body.message,
       history: req.body.history,
+      context: {
+        channel: 'WEB_PUBLIC',
+        sessionId: req.body.sessionId || null,
+      },
     })
 
     res.json({ data: result })

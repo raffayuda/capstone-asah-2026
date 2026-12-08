@@ -15,6 +15,7 @@ import { PesananSaya } from '@/pages/public/pesanan-saya'
 import { PesananStatus } from '@/pages/public/pesanan-status'
 import { Tentang } from '@/pages/public/tentang'
 import { Dashboard } from '@/pages/dashboard/dashboard'
+import { AnalitikMl } from '@/pages/dashboard/analitik-ml'
 import { FaqManagement } from '@/pages/dashboard/faq-management'
 import { InformasiDepot } from '@/pages/dashboard/informasi-depot'
 import { KualitasAir } from '@/pages/dashboard/kualitas-air'
@@ -87,6 +88,7 @@ export default function App() {
             />
             <Route path="chatbot" element={<Assistant />} />
             <Route path="telegram" element={<TelegramPage />} />
+            <Route path="analitik-ml" element={<AnalitikMl />} />
             <Route
               path="pengaturan-ai"
               element={

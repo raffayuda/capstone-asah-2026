@@ -62,17 +62,17 @@ export async function loadKnowledgeBase() {
     prisma.depotProfile.findUnique({ where: { id: 'depot' }, select: DEPOT_PROFILE_SELECT }),
     prisma.product.findMany({
       where: { isActive: true },
-      select: { name: true, description: true, price: true },
+      select: { id: true, name: true, description: true, price: true },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.faq.findMany({
       where: { isPublished: true },
-      select: { question: true, answer: true },
+      select: { id: true, question: true, answer: true },
       orderBy: { sortOrder: 'asc' },
     }),
     prisma.waterQualityCheck.findFirst({
       orderBy: { checkedAt: 'desc' },
-      select: { checkedAt: true, riskStatus: true, ph: true, tdsPpm: true },
+      select: { id: true, checkedAt: true, riskStatus: true, ph: true, tdsPpm: true },
     }),
   ])
 

@@ -74,7 +74,9 @@ export function ChatbotPublik() {
               {enabled ? (
                 <ChatPanel
                   endpoint={endpoints.publicAiChat}
-                  emptyHint="Tulis pertanyaan tentang depot, layanan, atau harga."
+                  historyEndpoint={endpoints.publicAiHistory}
+                  sessionStorageKey="tm_public_chat_session"
+                  emptyHint="Tanya harga, jam buka, atau layanan depot. Riwayat tersimpan otomatis."
                   className="h-[520px]"
                 />
               ) : (

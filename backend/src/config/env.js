@@ -40,6 +40,13 @@ const schema = z.object({
   OPENROUTER_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
   OPENROUTER_MODEL: z.string().default('openrouter/auto'),
   OPENROUTER_VISION_MODEL: z.string().optional(),
+  OPENROUTER_EMBEDDING_MODEL: z.string().default('nvidia/nemotron-3.5-embed-1b:free'),
+  RAG_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  RAG_TOP_K: z.coerce.number().int().min(1).max(10).default(4),
+  RAG_TIMEOUT_MS: z.coerce.number().int().positive().default(6000),
   OPENROUTER_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.3),
   OPENROUTER_MAX_TOKENS: z.coerce.number().int().positive().max(8000).default(600),
   OPENROUTER_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),

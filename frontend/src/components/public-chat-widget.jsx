@@ -81,6 +81,8 @@ export function PublicChatWidget() {
         <div className="h-[26rem] max-h-[calc(100dvh-13rem)] p-3">
           <ChatPanel
             endpoint={endpoints.publicAiChat}
+            historyEndpoint={endpoints.publicAiHistory}
+            sessionStorageKey="tm_public_chat_session"
             emptyHint="Tanya harga, jam operasional, atau layanan depot di sini."
             compact
             className="h-full min-h-0"

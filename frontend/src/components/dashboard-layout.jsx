@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  BarChart3,
   Bot,
   Boxes,
   ChevronLeft,
@@ -87,6 +88,11 @@ const navGroups = [
         label: 'Pengaturan Model AI',
         icon: Bot,
         ownerOnly: true,
+      },
+      {
+        to: '/dashboard/analitik-ml',
+        label: 'Dasbor ML (Streamlit)',
+        icon: BarChart3,
       },
     ],
   },

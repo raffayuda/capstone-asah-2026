@@ -29,6 +29,7 @@ model User {
   confirmedOrders Order[]            @relation("ConfirmedOrders")
   verifiedOrderProofs OrderPaymentProof[] @relation("VerifiedOrderProofs")
   waterQualityChecks WaterQualityCheck[] @relation("WaterQualityChecks")
+  aiInteractionLogs  AiInteractionLog[]  @relation("AiInteractionLogs")
 }
 
 model Session {
@@ -486,4 +487,45 @@ model WaterQualityCheck {
   @@index([checkedAt])
   @@index([riskStatus])
   @@index([filterId])
+}
+
+/// Potongan pengetahuan depot & vektor embedding untuk sistem RAG (FAISS / DB fallback).
+model AiKnowledgeChunk {
+  id             String   @id
+  sourceType     String
+  sourceId       String?
+  title          String
+  content        String
+  contentHash    String
+  embedding      Json
+  embeddingModel String
+  updatedAt      DateTime @updatedAt
+
+  @@index([sourceType])
+}
+
+/// Riwayat hasil layanan Gen AI (Chatbot web publik/dashboard, WA, Telegram, Vision AI/OCR).
+model AiInteractionLog {
+  id               String   @id @default(cuid())
+  sessionId        String?
+  channel          String   @default("WEB_PUBLIC")
+  userId           String?
+  userMessage      String
+  assistantReply   String
+  intentLabel      String?
+  intentConfidence Float?
+  ragSources       Json?
+  toolCalls        Json?
+  model            String?
+  engine           String?
+  usage            Json?
+  latencyMs        Int?
+  status           String   @default("ANSWERED")
+  createdAt        DateTime @default(now())
+
+  user User? @relation("AiInteractionLogs", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([channel, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([userId, createdAt])
 }

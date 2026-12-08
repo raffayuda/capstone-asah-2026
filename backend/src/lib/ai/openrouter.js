@@ -177,3 +177,66 @@ export async function chatCompletion(options) {
   const { runLangGraphReasoningLoop } = await import('./langgraph-agent.js')
   return runLangGraphReasoningLoop(options)
 }
+
+const EMBEDDING_FALLBACK_MODELS = ['baai/bge-m3', 'openai/text-embedding-3-small']
+
+/**
+ * Menghasilkan embedding vektor lewat OpenRouter `/embeddings` untuk sistem RAG.
+ * Mengembalikan `{ vectors, model }` atau `null` bila layanan tidak aktif/gagal,
+ * agar alur utama dapat fallback dengan mulus tanpa menghentikan chatbot.
+ */
+export async function createEmbedding(input, { model } = {}) {
+  if (!isAiEnabled()) return null
+  const inputs = (Array.isArray(input) ? input : [input])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+  if (inputs.length === 0) return null
+
+  const primary = model?.trim() || env.OPENROUTER_EMBEDDING_MODEL
+  const candidates =
+    env.NODE_ENV === 'test'
+      ? [primary]
+      : [...new Set([primary, ...EMBEDDING_FALLBACK_MODELS])]
+
+  const baseUrl = env.OPENROUTER_BASE_URL.replace(/\/$/, '')
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+    ...buildOpenRouterHeaders(),
+  }
+
+  for (const targetModel of candidates) {
+    try {
+      const response = await axios.post(
+        `${baseUrl}/embeddings`,
+        {
+          model: targetModel,
+          input: inputs.length === 1 ? inputs[0] : inputs,
+        },
+        {
+          headers,
+          timeout: Math.min(env.OPENROUTER_TIMEOUT_MS, 12000),
+        },
+      )
+
+      const items = response.data?.data
+      if (!Array.isArray(items) || items.length !== inputs.length) continue
+      const ordered = [...items].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+      const vectors = ordered.map((item) => item?.embedding)
+      if (!vectors.every((vec) => Array.isArray(vec) && vec.length > 0)) continue
+
+      return {
+        vectors,
+        model: response.data?.model || targetModel,
+      }
+    } catch (error) {
+      console.warn(
+        `[openrouter embedding] model ${targetModel} gagal:`,
+        error?.response?.status || error?.message,
+      )
+    }
+  }
+
+  return null
+}

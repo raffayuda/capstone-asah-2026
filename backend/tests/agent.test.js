@@ -5,6 +5,7 @@ import { after, describe, test } from 'node:test'
 process.env.NODE_ENV = 'test'
 process.env.OPENROUTER_API_KEY = 'test-agent-key'
 process.env.OPENROUTER_MODEL = 'mock/agent-model'
+process.env.RAG_ENABLED = 'false'
 
 let mode = 'tool_loop'
 let upstreamRequests = []
@@ -142,7 +143,7 @@ describe('Agentic Tool-Calling Loop', () => {
       text: 'Kalau antar 4 km 2 galon kira-kira berapa menit?',
       history: [{ role: 'user', content: 'Halo min' }],
       classification: { available: true, label: 'pemesanan' },
-      context: { channel: 'WEB', allowOrderCreation: true },
+      context: { channel: 'WEB', allowOrderCreation: true, persistLog: false },
     })
 
     assert.equal(result.engine, 'langgraph')

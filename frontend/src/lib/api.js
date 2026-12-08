@@ -192,8 +192,12 @@ export const endpoints = {
 
   aiStatus: '/ai/status',
   aiChat: '/ai/chat',
+  aiHistory: '/ai/history',
+  aiRagStatus: '/ai/rag/status',
+  aiRagReindex: '/ai/rag/reindex',
   aiSettings: '/ai/settings',
   aiModels: '/ai/models',
+  mlOverview: '/ml/overview',
 
   whatsappStatus: '/whatsapp/status',
   whatsappOrders: '/whatsapp/orders',
@@ -211,6 +215,7 @@ export const endpoints = {
 
   publicAiStatus: '/public/ai/status',
   publicAiChat: '/public/ai/chat',
+  publicAiHistory: '/public/ai/history',
 }
 
 export function mediaUrl(path) {

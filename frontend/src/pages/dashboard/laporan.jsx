@@ -13,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/page-header'
@@ -115,15 +116,19 @@ function AiInsightsView() {
                 </p>
               </div>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={insightsResource.reload}
-              className="self-start sm:self-auto"
-            >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-              Segarkan Data
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <Button asChild size="sm">
+                <Link to="/dashboard/analitik-ml">Buka Dasbor ML (Streamlit)</Link>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={insightsResource.reload}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                Segarkan Data
+              </Button>
+            </div>
           </div>
         </div>
 

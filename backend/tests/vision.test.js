@@ -34,9 +34,20 @@ await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
 const port = mockServer.address().port
 process.env.OPENROUTER_BASE_URL = `http://127.0.0.1:${port}`
 
+const startedAt = new Date()
 const { analyzePaymentProof, describeWaterPhoto } = await import('../src/lib/ai/vision.js')
+const { prisma } = await import('../src/lib/prisma.js')
 
 after(async () => {
+  await prisma.aiInteractionLog
+    .deleteMany({
+      where: {
+        channel: { in: ['VISION_WATER', 'VISION_OCR'] },
+        createdAt: { gte: startedAt },
+      },
+    })
+    .catch(() => {})
+  await prisma.$disconnect().catch(() => {})
   await new Promise((resolve) => mockServer.close(resolve))
 })
 

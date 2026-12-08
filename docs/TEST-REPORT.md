@@ -6,13 +6,13 @@ Dokumen ini menyajikan bukti hasil pengujian yang mudah dibaca oleh penguji maup
 
 ## Ringkasan Eksekusi Terakhir
 
-Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setelah pembaruan kode dan dokumentasi final:
+Pengujian penuh dijalankan ulang secara berurutan pada **8 Desember 2026** setelah implementasi sistem RAG (OpenRouter Embedding + FAISS), pencatatan riwayat layanan AI di database, dan integrasi Dasbor ML ke aplikasi web:
 
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
-| **Backend REST API & AI** | `cd backend && npm test` | **67 / 67 Lulus (0 gagal, 0 skip)** — 18 suite (`99,4 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, Vision AI, ML Proxy |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`4,10 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via seleksi cross-dataset Kaggle↔Roboflow: Cross Mean F1 67,66% / AUC 92,91% & Test Int. 98,63% + similarity_audit`), preprocessing & threshold |
-| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,37 dtk`)** — `2.209` modul | Kompilasi Vite + React 19 + Tailwind tanpa error |
+| **Backend REST API & AI** | `cd backend && npm test` | **72 / 72 Lulus (0 gagal, 0 skip)** — 19 suite (`133,1 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, **RAG Embedding + FAISS + DB Fallback**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **25 / 25 Lulus (0 gagal, 0 skip)** (`6,44 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
+| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`1,08 dtk`)** — `2.210` modul | Kompilasi Vite + React 19 + Tailwind (termasuk `/dashboard/analitik-ml`, status RAG, & log AI) |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
 
@@ -42,6 +42,7 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 ## Chatbot LangGraph dan Uji Out-of-Context
 
 - **Hasil Uji LangGraph StateGraph:** **3 / 3 Lulus** ([`backend/tests/agent.test.js`](../backend/tests/agent.test.js))
+- **Hasil Uji Sistem RAG (FAISS + DB Fallback), AI History DB, & Proxy ML:** **5 / 5 Lulus** ([`backend/tests/ai-rag-history.test.js`](../backend/tests/ai-rag-history.test.js))
 - **Hasil Uji Endpoint & Pengaturan AI:** **9 / 9 Lulus** ([`backend/tests/ai.test.js`](../backend/tests/ai.test.js))
 - **Hasil Uji 10 Pertanyaan Out-of-Context:** **10 / 10 Ditolak Sopan** (ringkasan penuh tersedia di [`README.md`](../README.md#uji-batasan-chatbot-out-of-context))
 - **Apa yang Dibuktikan:**
@@ -76,10 +77,11 @@ Pengujian penuh dijalankan ulang secara berurutan pada **7 Desember 2026** setel
 
 ## Layanan ML FastAPI dan Build Web
 
-- **Hasil Uji Pytest Layanan Model:** **24 / 24 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
+- **Hasil Uji Pytest Layanan Model:** **25 / 25 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
   - `tests/test_api.py` (`14/14`): `GET /` (overview API), `/health`, `/model-info`, `/classify` pada ke-6 kategori label, penolakan input kosong/spasi/`>500` char/`422`, dan respons `503` bila model hilang.
   - `tests/test_depot_ml.py` (`3/3`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi, `selection_criterion: cross_dataset_mean_macro_f1`, `cross_dataset_metrics`, & `similarity_audit` aktif), `/predict-delivery-eta` (jarak jauh+hujan+macet menghasilkan menit lebih tinggi dari jarak dekat+cerah), dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
   - `tests/test_model_service.py` (`7/7`): Validasi threshold (`0.60`, `0.999`, `0.0`), pengurutan alternatif, dan normalisasi input.
+  - `tests/test_rag.py` (`1/1`): Siklus lengkap FAISS `IndexFlatIP` (`/rag/status`, `/rag/sync`, `/rag/search` kosinus, filter `source_types`, validasi dimensi `400`, reset kosong).
 - **Uji Panggilan Live Production Render (`https://capstone-asah-2026-model.onrender.com`):**
   - `GET /health` -> `{"status": "ok", "model_loaded": true, "model_version": "0.1.0", "depot_models_loaded": {"delivery_eta": true, "water_tabular": true, "water_image": true}}`
   - `POST /classify` (`"mau pesan 3 galon 19L antar ke jl merdeka bayar qris"`) -> `label: "pemesanan"`, `confidence: 0.8386`, `needs_clarification: false`
@@ -112,17 +114,25 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 
 ## Log Eksekusi Terminal Verbatim
 
-### Backend Node.js (`npm test` — 67 / 67 Lulus, 18 Suite)
+### Backend Node.js (`npm test` — 72 / 72 Lulus, 19 Suite)
 
 ```text
 > tirta-mandiri-backend@0.2.0 test
 > node --test --test-concurrency=1 "tests/*.test.js"
 
 ▶ Agentic Tool-Calling Loop
-  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (468.2694ms)
-  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (26.891ms)
-  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1016.3437ms)
-✔ Agentic Tool-Calling Loop (1513.577ms)
+  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (417.749ms)
+  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (43.972ms)
+  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1366.7569ms)
+✔ Agentic Tool-Calling Loop (1831.0302ms)
+
+▶ RAG Embedding, FAISS, AI History & ML Overview
+  ✔ cosineSimilarity dan buildKnowledgeChunks bekerja deterministik (13.9532ms)
+  ✔ owner menyinkronkan indeks RAG ke FAISS dan tersimpan di PostgreSQL (2452.75ms)
+  ✔ chatbot dashboard memakai RAG FAISS dan menyimpan riwayat ke AiInteractionLog (1004.232ms)
+  ✔ routing keluhan, riwayat publik berbasis sessionId, dan fallback cosine DB (395.2255ms)
+  ✔ proxy /api/ml/overview mengembalikan info model dari layanan ML (372.2766ms)
+✔ RAG Embedding, FAISS, AI History & ML Overview (6080.9952ms)
 
 ▶ status AI (2/2 lulus)
 ▶ pengaturan model AI (4/4 lulus)
@@ -142,17 +152,17 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ▶ penentuan maksud & balasan aturan (4/4 lulus)
 ▶ human handover & continuous order extraction (2/2 lulus)
 
-ℹ tests 67
-ℹ suites 18
-ℹ pass 67
+ℹ tests 72
+ℹ suites 19
+ℹ pass 72
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 99379.6231
+ℹ duration_ms 133095.2978
 ```
 
-### Python ML & NLP Service (`pytest -v` — 24 / 24 Lulus)
+### Python ML & NLP Service (`pytest -v` — 25 / 25 Lulus)
 
 ```text
 ============================= test session starts =============================
@@ -161,13 +171,14 @@ rootdir: C:\mycode\capstone-dicoding\services\message-classifier
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.15.1, platformdirs-4.14.9
-collected 24 items
+collected 25 items
 
-tests\test_api.py ..............                                         [ 58%]
-tests\test_depot_ml.py ...                                               [ 70%]
-tests\test_model_service.py .......                                      [100%]
+tests\test_api.py ..............                                         [ 56%]
+tests\test_depot_ml.py ...                                               [ 68%]
+tests\test_model_service.py .......                                      [ 96%]
+tests\test_rag.py .                                                      [100%]
 
-============================= 24 passed in 4.10s ==============================
+============================= 25 passed in 6.44s ==============================
 ```
 
 ### Frontend Web Build (`vite build`)
@@ -178,9 +189,9 @@ tests\test_model_service.py .......                                      [100%]
 
 vite v8.3.4 building client environment for production...
 transforming...
-✓ 2209 modules transformed.
-dist/index.html                1.00 kB │ gzip:   0.49 kB
-dist/assets/index-DvNnpEj8.css 88.41 kB │ gzip:  26.60 kB
-dist/assets/index-BEDfeKz2.js 1,023.44 kB │ gzip: 301.44 kB
-✓ built in 1.37s
+✓ 2210 modules transformed.
+dist/index.html                                                       1.00 kB │ gzip:   0.49 kB
+dist/assets/index-TKtgrrjC.css                                       88.96 kB │ gzip:  26.70 kB
+dist/assets/index-RKxjDswm.js                                     1,035.06 kB │ gzip: 304.59 kB
+✓ built in 1.08s
 ```

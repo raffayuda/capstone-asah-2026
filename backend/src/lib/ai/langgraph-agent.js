@@ -7,6 +7,7 @@ import { getPublicQrisImageUrl, normalizeQrisMerchantName } from '../qris.js'
 import { ApiError } from '../errors.js'
 import { classifyMessage } from './classifier.js'
 import { buildKnowledgeContext, loadKnowledgeBase } from './knowledge.js'
+import { retrieveRagContext } from './rag.js'
 import {
   cleanResponseText,
   createOpenRouterChatModel,
@@ -54,6 +55,10 @@ const AgentGraphState = Annotation.Root({
   knowledgeSources: Annotation({
     reducer: (_, next) => next,
     default: () => [],
+  }),
+  ragInfo: Annotation({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
   model: Annotation({
     reducer: (_, next) => next,
@@ -171,16 +176,21 @@ function extractUsage(aiMessage) {
   return null
 }
 
-function buildSystemPrompt({ basePrompt, contextText, profile }) {
+function buildSystemPrompt({ basePrompt, contextText, profile, classification }) {
   const qrisMerchantName = normalizeQrisMerchantName(profile?.qrisMerchantName)
   const qrisVersion = profile?.qrisUpdatedAt ? new Date(profile.qrisUpdatedAt).getTime() : null
   const qrisImageUrl = getPublicQrisImageUrl({
     version: Number.isFinite(qrisVersion) ? qrisVersion : null,
   })
+  const isComplaint = classification?.available && classification?.label === 'keluhan'
+  const intentRoutingGuide = isComplaint
+    ? '\nROUTING INTENT KELUHAN: Pelanggan sedang menyampaikan keluhan/masalah. Sampaikan empati, gunakan informasi garansi/kebijakan pada konteks RAG bila ada, dan arahkan agar menghubungi kontak admin/pemilik depot agar segera ditindaklanjuti.'
+    : ''
 
   return [
     basePrompt || 'Kamu adalah asisten resmi Depot Air Minum Tirta Mandiri yang ramah dan solutif.',
     '\nKONTEKS RESMI DEPOT:\n' + contextText,
+    intentRoutingGuide,
     '\nKEMAMPUAN TOOL AGENTIC (LANGGRAPH):',
     '- Kamu dibekali tools (`get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, dan `create_order_draft`).',
     '- Gunakan tool saat pelanggan menanyakan harga terbaru, status kualitas air/filter, estimasi waktu pengantaran (ETA), melacak status pesanan, atau ingin langsung membuat pesanan ketika datanya lengkap.',
@@ -466,17 +476,32 @@ export async function runDepotAgentGraph({
     if (cachedPrepared) return cachedPrepared
 
     const classification = providedClassification ?? (await classifyMessage(text))
+    const activeLabel = classification.available ? classification.label : null
     const knowledge = await loadKnowledgeBase()
-    const knowledgeContext = buildKnowledgeContext({
-      label: classification.available ? classification.label : null,
-      message: text,
-      knowledge,
-    })
+    const [knowledgeContext, ragResult] = await Promise.all([
+      Promise.resolve(
+        buildKnowledgeContext({
+          label: activeLabel,
+          message: text,
+          knowledge,
+        }),
+      ),
+      retrieveRagContext({
+        query: text,
+        label: activeLabel,
+        knowledge,
+      }),
+    ])
+
+    const fullContextText = ragResult.usedRag
+      ? `${knowledgeContext.text}\n\nKONTEKS RAG VEKTOR (${ragResult.backend.toUpperCase()}):\n${ragResult.text}`
+      : knowledgeContext.text
 
     const systemInstruction = buildSystemPrompt({
       basePrompt: settings.systemPrompt,
-      contextText: knowledgeContext.text,
+      contextText: fullContextText,
       profile: knowledge.profile,
+      classification,
     })
 
     cachedPrepared = {
@@ -486,7 +511,14 @@ export async function runDepotAgentGraph({
         new HumanMessage(text),
       ],
       classification,
-      knowledgeSources: knowledgeContext.sources,
+      knowledgeSources: [...knowledgeContext.sources, ...ragResult.sources],
+      ragInfo: {
+        usedRag: ragResult.usedRag,
+        backend: ragResult.backend,
+        embeddingModel: ragResult.embeddingModel ?? null,
+        matchCount: ragResult.matches.length,
+        matches: ragResult.matches,
+      },
     }
     return cachedPrepared
   }
@@ -533,10 +565,11 @@ export async function runDepotAgentGraph({
         reply: finalState.reply,
         status: 'answered',
         classification: finalState.classification,
-        model: finalState.model ?? targetModel,
         knowledgeSources: finalState.knowledgeSources ?? [],
+        rag: finalState.ragInfo ?? null,
         toolCalls: finalState.executedTools ?? [],
         createdOrder: agentContext.createdOrder ?? null,
+        model: finalState.model ?? targetModel,
         usage: finalState.usage ?? null,
         engine: 'langgraph',
       }
