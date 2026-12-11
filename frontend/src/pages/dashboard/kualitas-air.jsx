@@ -1,13 +1,11 @@
 import {
   Camera,
   CheckCircle2,
-  Droplets,
   FlaskConical,
   RefreshCw,
   ShieldAlert,
   SwitchCamera,
   Upload,
-  Wrench,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -34,13 +32,6 @@ import {
 import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   Table,
   TableBody,
   TableCell,
@@ -50,13 +41,8 @@ import {
 } from '@/components/ui/table'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints } from '@/lib/api'
-import {
-  ACCEPTED_PAYMENT_PROOF_TYPES,
-  MAX_PAYMENT_PROOF_SIZE,
-  WATER_FILTER_TYPES,
-} from '@/lib/constants'
+import { ACCEPTED_PAYMENT_PROOF_TYPES, MAX_PAYMENT_PROOF_SIZE } from '@/lib/constants'
 import { formatDateTime, formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 const RISK_META = {
   AMAN: { label: 'Aman', variant: 'success' },
@@ -69,8 +55,12 @@ function RiskBadge({ status }) {
   return <Badge variant={meta.variant}>{meta.label}</Badge>
 }
 
-function FilterTypeLabel(type) {
-  return WATER_FILTER_TYPES.find((item) => item.value === type)?.label ?? type
+function visualLabelText(label) {
+  if (label === 'CLEAN') return 'Jernih (CLEAN)'
+  if (label === 'DIRTY') return 'Keruh / Kotor (DIRTY)'
+  if (label === 'BUKAN_SAMPEL') return 'Bukan Sampel Air'
+  if (label === 'UNCERTAIN') return 'Kurang Yakin'
+  return 'Belum ada foto'
 }
 
 export function KualitasAir() {
@@ -80,13 +70,10 @@ export function KualitasAir() {
   )
 
   const payload = overview.data?.data ?? null
-  const filters = payload?.filters ?? []
-  const primaryFilter = filters[0] ?? null
   const latestCheck = payload?.latestCheck ?? null
   const checks = payload?.checks ?? []
 
   const [form, setForm] = useState({
-    filterId: '',
     ph: '',
     tdsPpm: '',
     turbidityNtu: '',
@@ -98,8 +85,6 @@ export function KualitasAir() {
   const [facingMode, setFacingMode] = useState('environment')
   const [cameraError, setCameraError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [servicingKey, setServicingKey] = useState(null)
-  const [recentService, setRecentService] = useState(null)
 
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -264,8 +249,6 @@ export function KualitasAir() {
     }
 
     const body = new FormData()
-    const chosenFilterId = form.filterId || primaryFilter?.id
-    if (chosenFilterId) body.append('filterId', chosenFilterId)
     if (form.ph !== '') body.append('ph', form.ph)
     if (form.tdsPpm !== '') body.append('tdsPpm', form.tdsPpm)
     if (form.turbidityNtu !== '') body.append('turbidityNtu', form.turbidityNtu)
@@ -276,7 +259,7 @@ export function KualitasAir() {
     try {
       await api.upload(endpoints.waterQualityChecks, body)
       toast.success('Pemeriksaan kualitas air berhasil dicatat')
-      setForm({ filterId: '', ph: '', tdsPpm: '', turbidityNtu: '', notes: '' })
+      setForm({ ph: '', tdsPpm: '', turbidityNtu: '', notes: '' })
       if (photoPreview) URL.revokeObjectURL(photoPreview)
       setPhotoFile(null)
       setPhotoPreview(null)
@@ -288,38 +271,11 @@ export function KualitasAir() {
     }
   }
 
-  async function handleFilterService(filterId, action) {
-    setServicingKey(`${filterId}:${action}`)
-    try {
-      const response = await api.post(`${endpoints.waterQualityFilters}/${filterId}/service`, {
-        action,
-      })
-      const updated = response?.data
-      setRecentService({
-        filterId,
-        action,
-        at:
-          (action === 'REPLACE' ? updated?.lastReplacedAt : updated?.lastBackwashAt) ||
-          new Date().toISOString(),
-      })
-      toast.success(
-        action === 'REPLACE'
-          ? 'Penggantian filter dicatat — beban liter di-reset ke 0 L.'
-          : 'Waktu backwash filter berhasil dicatat.',
-      )
-      await overview.reload()
-    } catch (error) {
-      toast.error(error?.message || 'Gagal memperbarui status filter')
-    } finally {
-      setServicingKey(null)
-    }
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Kualitas Air & Filter"
-        description="Pemeriksaan pH, TDS, foto sampel/katrid filter (ML + Vision), serta pemantauan beban liter produksi filter."
+        title="Kualitas Air"
+        description="Pemeriksaan parameter pH, TDS, kekeruhan, serta inspeksi foto sampel air berbasis Machine Learning & Vision AI."
         actions={
           <Button variant="outline" size="sm" onClick={overview.reload}>
             <RefreshCw aria-hidden="true" />
@@ -378,17 +334,16 @@ export function KualitasAir() {
             <Card>
               <CardContent className="p-4">
                 <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                  Beban Filter Utama
+                  Inspeksi Foto Terakhir
                 </p>
-                <p className="mt-1 font-mono text-lg font-bold text-slate-900">
-                  {primaryFilter
-                    ? `${formatNumber(primaryFilter.litersUsed)} / ${formatNumber(primaryFilter.capacityLiters)} L`
-                    : '—'}
+                <p className="mt-1 text-lg font-bold text-slate-900">
+                  {visualLabelText(latestCheck?.visualLabel)}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  {primaryFilter
-                    ? `Terpakai ${primaryFilter.usagePercent}% sejak ganti terakhir`
-                    : 'Belum ada filter'}
+                  {latestCheck?.visualConfidence !== null &&
+                  latestCheck?.visualConfidence !== undefined
+                    ? `Keyakinan model ${Math.round(latestCheck.visualConfidence * 100)}% (MobileNetV3)`
+                    : 'Model Visual MobileNetV3 + Vision AI'}
                 </p>
               </CardContent>
             </Card>
@@ -396,16 +351,14 @@ export function KualitasAir() {
             <Card>
               <CardContent className="p-4">
                 <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                  Prediksi Servis Berikutnya
+                  Total Pemeriksaan
                 </p>
-                <p className="mt-1 text-lg font-bold text-slate-900">
-                  {primaryFilter?.estimatedDaysRemaining !== null &&
-                  primaryFilter?.estimatedDaysRemaining !== undefined
-                    ? `±${primaryFilter.estimatedDaysRemaining} hari lagi`
-                    : 'Menunggu data jual'}
+                <p className="mt-1 font-mono text-lg font-bold text-slate-900">
+                  {formatNumber(checks.length)} log
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Laju ~{formatNumber(payload?.dailyEstimatedLiters ?? 0)} L/hari dari transaksi
+                  Mesin analisis:{' '}
+                  {payload?.mlConfigured ? 'ML FastAPI aktif' : 'Fallback standar Permenkes'}
                 </p>
               </CardContent>
             </Card>
@@ -420,30 +373,11 @@ export function KualitasAir() {
                   Catat Pemeriksaan Air
                 </CardTitle>
                 <CardDescription>
-                  Masukkan hasil pH/TDS meter dan/atau unggah foto sampel air atau katrid filter.
+                  Masukkan hasil pH/TDS meter dan/atau unggah foto sampel air untuk dianalisis.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleSubmitCheck} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="wq-filter">Unit filter</Label>
-                    <Select
-                      value={form.filterId || primaryFilter?.id || ''}
-                      onValueChange={(value) => setForm((prev) => ({ ...prev, filterId: value }))}
-                    >
-                      <SelectTrigger id="wq-filter">
-                        <SelectValue placeholder="Pilih unit filter" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {filters.map((f) => (
-                          <SelectItem key={f.id} value={f.id}>
-                            {f.name} ({FilterTypeLabel(f.filterType)})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
                   <div className="grid grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <Label htmlFor="wq-ph">pH</Label>
@@ -599,7 +533,7 @@ export function KualitasAir() {
               </CardContent>
             </Card>
 
-            {/* Rekomendasi terakhir & status unit filter */}
+            {/* Hasil analisis pemeriksaan terakhir */}
             <div className="space-y-6 lg:col-span-7">
               {latestCheck ? (
                 <Card>
@@ -658,115 +592,17 @@ export function KualitasAir() {
                     ) : null}
                   </CardContent>
                 </Card>
-              ) : null}
-
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <Droplets className="size-4 text-brand-600" aria-hidden="true" />
-                    Unit Filter Depot
-                  </CardTitle>
-                  <CardDescription>
-                    Beban liter dihitung otomatis dari transaksi selesai sejak filter terakhir diganti.
-                    Backwash mencatat waktu bilas rutin; Ganti Filter mereset beban kembali ke 0 L.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {filters.map((filter) => {
-                    const isBusyFilter = servicingKey?.startsWith(`${filter.id}:`)
-                    const justServiced = recentService?.filterId === filter.id ? recentService : null
-                    return (
-                      <div
-                        key={filter.id}
-                        className="space-y-2.5 rounded-xl border border-slate-200 p-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-semibold text-slate-900">{filter.name}</p>
-                            <p className="text-xs text-slate-500">
-                              {FilterTypeLabel(filter.filterType)} · Kapasitas{' '}
-                              {formatNumber(filter.capacityLiters)} L
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={isBusyFilter}
-                              loading={servicingKey === `${filter.id}:BACKWASH`}
-                              onClick={() => handleFilterService(filter.id, 'BACKWASH')}
-                            >
-                              <Wrench className="size-3.5" aria-hidden="true" />
-                              Backwash
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={isBusyFilter}
-                              loading={servicingKey === `${filter.id}:REPLACE`}
-                              onClick={() => handleFilterService(filter.id, 'REPLACE')}
-                            >
-                              <RefreshCw className="size-3.5" aria-hidden="true" />
-                              Ganti Filter
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className={cn(
-                              'h-full rounded-full transition-all',
-                              filter.usagePercent >= 95
-                                ? 'bg-red-500'
-                                : filter.usagePercent >= 80
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500',
-                            )}
-                            style={{ width: `${Math.min(100, filter.usagePercent)}%` }}
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-500">
-                          <span>
-                            Terpakai: {formatNumber(filter.litersUsed)} L ({filter.usagePercent}%)
-                          </span>
-                          <span>
-                            Sisa: {formatNumber(filter.remainingLiters)} L
-                            {filter.estimatedDaysRemaining !== null
-                              ? ` (±${filter.estimatedDaysRemaining} hari)`
-                              : ''}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
-                          <div className="flex flex-wrap gap-x-4 gap-y-1">
-                            <span>
-                              Terakhir backwash:{' '}
-                              <strong className="font-medium text-slate-900">
-                                {filter.lastBackwashAt ? formatDateTime(filter.lastBackwashAt) : 'Belum pernah'}
-                              </strong>
-                            </span>
-                            <span>
-                              Terakhir diganti:{' '}
-                              <strong className="font-medium text-slate-900">
-                                {filter.lastReplacedAt ? formatDateTime(filter.lastReplacedAt) : '-'}
-                              </strong>
-                            </span>
-                          </div>
-                          {justServiced ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                              <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                              {justServiced.action === 'REPLACE'
-                                ? 'Filter diganti (0 L)'
-                                : 'Backwash tercatat'}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </CardContent>
-              </Card>
+              ) : (
+                <Card>
+                  <CardContent className="p-6">
+                    <EmptyState
+                      icon={FlaskConical}
+                      title="Belum ada hasil analisis"
+                      description="Masukkan hasil ukur pH/TDS atau unggah foto sampel air di formulir sebelah kiri untuk mulai memantau kualitas air."
+                    />
+                  </CardContent>
+                </Card>
+              )}
             </div>
           </div>
 
@@ -789,7 +625,6 @@ export function KualitasAir() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Waktu</TableHead>
-                      <TableHead>Filter</TableHead>
                       <TableHead>pH</TableHead>
                       <TableHead>TDS</TableHead>
                       <TableHead>Visual Foto</TableHead>
@@ -802,9 +637,6 @@ export function KualitasAir() {
                       <TableRow key={row.id}>
                         <TableCell className="text-xs text-slate-600">
                           {formatDateTime(row.checkedAt)}
-                        </TableCell>
-                        <TableCell className="text-xs font-medium text-slate-800">
-                          {row.filter?.name || '—'}
                         </TableCell>
                         <TableCell className="font-mono text-xs">
                           {row.ph !== null && row.ph !== undefined ? row.ph : '—'}
