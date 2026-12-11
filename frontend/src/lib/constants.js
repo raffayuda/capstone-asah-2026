@@ -59,13 +59,6 @@ export const WATER_FILTER_TYPES = [
   { value: 'UV_LAMP', label: 'Lampu UV' },
 ]
 
-export const DELIVERY_WEATHER_OPTIONS = [
-  { value: 'Clear', label: 'Cerah' },
-  { value: 'Windy', label: 'Berangin' },
-  { value: 'Foggy', label: 'Mendung / Berkabut' },
-  { value: 'Rainy', label: 'Hujan' },
-]
-
 export const SUBSCRIPTION_INTERVALS = [
   { value: 7, label: 'Setiap 7 hari' },
   { value: 14, label: 'Setiap 14 hari' },

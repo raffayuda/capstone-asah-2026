@@ -35,7 +35,6 @@ export function AnalitikMl() {
   const payload = overview.data?.data ?? null
   const intent = payload?.intent ?? null
   const depot = payload?.depot ?? null
-  const deliv = depot?.delivery_eta ?? null
   const waterTab = depot?.water_tabular ?? null
   const waterImg = depot?.water_image ?? null
   const cross = waterImg?.cross_dataset_metrics ?? null
@@ -46,7 +45,7 @@ export function AnalitikMl() {
     <div className="space-y-6">
       <PageHeader
         title="Analitik & Dasbor ML"
-        description="Pemantauan performa 4 model Machine Learning aktif dan dashboard evaluasi interaktif Streamlit Cloud."
+        description="Pemantauan performa 3 model Machine Learning aktif dan dashboard evaluasi interaktif Streamlit Cloud."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -76,7 +75,7 @@ export function AnalitikMl() {
         onRetry={overview.reload}
         loadingRows={2}
       >
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader className="pb-2">
               <CardDescription>1 · Intent Chatbot (NLP)</CardDescription>
@@ -93,23 +92,7 @@ export function AnalitikMl() {
 
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>2 · Delivery ETA</CardDescription>
-              <CardTitle className="text-xl">
-                {deliv?.metrics?.mae != null
-                  ? `MAE ${Number(deliv.metrics.mae).toFixed(2)} mnt`
-                  : 'Ridge Regression'}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted">
-              {deliv?.metrics?.r2 != null
-                ? `R² ${Number(deliv.metrics.r2).toFixed(3)} · ${deliv.rows} riwayat antar`
-                : 'Prakiraan menit pengantaran'}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription>3 · Water Tabular</CardDescription>
+              <CardDescription>2 · Water Tabular</CardDescription>
               <CardTitle className="text-xl">
                 {waterTab?.metrics?.roc_auc != null
                   ? `AUC ${pct(waterTab.metrics.roc_auc)}`
@@ -125,19 +108,19 @@ export function AnalitikMl() {
 
           <Card>
             <CardHeader className="pb-2">
-              <CardDescription>4 · Water Vision (ONNX)</CardDescription>
+              <CardDescription>3 · Water Vision (ONNX)</CardDescription>
               <CardTitle className="text-xl">
-                {cross?.mean_macro_f1 != null
-                  ? `${pct(cross.mean_macro_f1)} Cross-F1`
+                {cross?.mean_roc_auc != null
+                  ? `AUC ${pct(cross.mean_roc_auc)}`
                   : waterImg?.metrics?.accuracy != null
                     ? `${pct(waterImg.metrics.accuracy)} Acc`
-                    : 'MobileNetV3 + LogReg'}
+                    : 'MobileNetV3 + Logistic Regression'}
               </CardTitle>
             </CardHeader>
             <CardContent className="text-xs text-muted">
-              {cross?.mean_roc_auc != null
-                ? `Cross AUC ${pct(cross.mean_roc_auc)} · Acc ${pct(cross.mean_accuracy)} (${waterImg?.selected_model || 'logreg'})`
-                : 'MobileNetV3-Small ONNX'}
+              {cross?.mean_macro_f1 != null
+                ? `Cross F1 ${pct(cross.mean_macro_f1)} · Acc ${pct(cross.mean_accuracy)} (${waterImg?.selected_model === 'logistic_regression' ? 'Logistic Regression' : waterImg?.selected_model || 'Logistic Regression'})`
+                : 'MobileNetV3-Small ONNX + Logistic Regression'}
             </CardContent>
           </Card>
         </div>
@@ -151,7 +134,7 @@ export function AnalitikMl() {
               Dashboard Interaktif Streamlit (Live Embed)
             </CardTitle>
             <CardDescription>
-              Eksplorasi dataset, perbandingan kandidat algoritma, confusion matrix, dan simulasi langsung 4 model.
+              Eksplorasi dataset, perbandingan kandidat algoritma, confusion matrix, dan simulasi langsung 3 model.
             </CardDescription>
           </div>
           <Badge variant={payload?.online ? 'success' : 'secondary'}>

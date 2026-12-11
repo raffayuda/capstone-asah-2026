@@ -26,7 +26,7 @@ backend/src/
 │   ├── faq.routes.js               # Manajemen FAQ publik oleh Owner
 │   ├── orders.routes.js            # Antrean pesanan, konfirmasi, bukti bayar + Vision AI, pelanggan, langganan
 │   ├── products.routes.js          # Katalog produk & harga oleh Owner
-│   ├── public.routes.js            # Katalog publik, QRIS statis (/public/qris.png), ETA ML, pesan & lacak order, chat publik
+│   ├── public.routes.js            # Katalog publik, QRIS statis (/public/qris.png), pesan & lacak order, chat publik
 │   ├── reports.routes.js           # Rekap laporan, ekspor Excel (.xlsx), dan AI Insights
 │   ├── telegram.routes.js          # Webhook bot Telegram, status, riwayat media, kirim pesan, setup webhook
 │   ├── transactions.routes.js      # Pencatatan kasir POS, pembatalan, unggah & verifikasi bukti
@@ -37,7 +37,7 @@ backend/src/
     ├── ai/
     │   ├── chat.js                 # Entrypoint respons chat
     │   ├── langgraph-agent.js      # StateGraph (START -> prepare_context -> agent <-> tools -> END)
-    │   ├── tools.js                # 5 tools LangGraph (katalog, kualitas air, ETA ML, cek order, buat draf order)
+    │   ├── tools.js                # 4 tools LangGraph (katalog, kualitas air, cek order, buat draf order)
     │   ├── classifier.js           # Klien HTTP pra-klasifikasi intent (FastAPI AI_SERVICE_URL)
     │   ├── knowledge.js            # Retrieval deterministik dari DB resmi depot (profil, produk, FAQ, air)
     │   ├── openrouter.js           # Klien ChatOpenAI mengarah ke OpenRouter + error mapping
@@ -51,7 +51,6 @@ backend/src/
     │   └── client.js               # Wrapper Bot API Telegram (sendMessage, sendPhoto, getFile, setWebhook)
     ├── whatsapp/
     │   ├── bot.js, fonnte.js, intent.js, order-parser.js, reply.js
-    ├── delivery-eta-service.js     # Integrasi prediksi Delivery ETA ke layanan ML FastAPI + fallback
     ├── water-quality-service.js    # Integrasi prediksi potabilitas/foto air ke ML FastAPI + aturan Permenkes
     ├── analytics-service.js        # Perhitungan Intent Intelligence, Demand Forecasting, & Repurchase Radar
     ├── orders-service.js           # Logika pembuatan/konversi pesanan, langganan, dan capability token
@@ -69,9 +68,9 @@ backend/src/
    - Setiap pesan dari Website publik, Dashboard Staf, WhatsApp (`WA_REPLY_MODE=ai`), atau Telegram (`TELEGRAM_REPLY_MODE=ai`) diproses lewat graf stateful `StateGraph`:
      `START -> prepare_context -> agent <-> tools -> END`
    - Pada `prepare_context`, sistem memanggil layanan klasifikasi intent (`AI_SERVICE_URL/classify`) secara opsional serta memuat basis pengetahuan resmi langsung dari PostgreSQL (profil depot, produk aktif, FAQ terbit, status kualitas air terbaru, info QRIS).
-   - Node `agent` memanggil OpenRouter dan dibekali **5 tools**: `get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, dan `create_order_draft`. Jika model yang dipilih menolak parameter `tools`, graf otomatis *fallback* ke panggilan tanpa *tools*.
-2. **Prediksi ML Operasional (`delivery-eta-service.js`, `water-quality-service.js`)**
-   - Memanggil layanan FastAPI (`ML_SERVICE_URL` atau fallback ke `AI_SERVICE_URL` di Render): `POST /predict-delivery-eta` dan `POST /predict-water-quality`. Jika layanan ML belum diatur/timeout, backend memakai kalkulasi fallback deterministik agar aplikasi tetap berjalan mulus.
+   - Node `agent` memanggil OpenRouter dan dibekali **4 tools**: `get_depot_catalog`, `get_water_quality_status`, `check_order_status`, dan `create_order_draft`. Jika model yang dipilih menolak parameter `tools`, graf otomatis *fallback* ke panggilan tanpa *tools*.
+2. **Prediksi ML Operasional (`water-quality-service.js`)**
+   - Memanggil layanan FastAPI (`ML_SERVICE_URL` atau fallback ke `AI_SERVICE_URL` di Render): `POST /predict-water-quality`. Jika layanan ML belum diatur/timeout, backend memakai kalkulasi fallback deterministik agar aplikasi tetap berjalan mulus.
 3. **Vision AI Asisten (`src/lib/ai/vision.js`)**
    - `analyzePaymentProof`: membaca gambar struk bukti transfer untuk memberi saran cepat (`COCOK`, `NOMINAL_BEDA`, `BUKAN_STRUK`, atau `TIDAK_TERBACA`) sebagai alat bantu staff sebelum klik verifikasi.
    - `describeWaterPhoto`: mendeteksi apakah foto yang diunggah benar-benar sampel air/filter dan memberi deskripsi visual tambahan.

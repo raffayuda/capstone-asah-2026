@@ -482,15 +482,6 @@ export function PesananStatus() {
                       <dd className="text-[13.5px] leading-6 text-ink">{order.address}</dd>
                     </div>
                   ) : null}
-                  {order.estimatedDeliveryMinutes ? (
-                    <div className="grid gap-1 border-b border-line py-3 sm:grid-cols-[150px_1fr] sm:gap-6">
-                      <dt className="label-mono text-muted">Estimasi tiba</dt>
-                      <dd className="text-[13.5px] text-ink">
-                        ±{order.estimatedDeliveryMinutes} menit
-                        {order.deliveryDistanceKm ? ` (jarak ~${order.deliveryDistanceKm} km)` : ''}
-                      </dd>
-                    </div>
-                  ) : null}
                   {order.scheduledAt ? (
                     <div className="grid gap-1 border-b border-line py-3 sm:grid-cols-[150px_1fr] sm:gap-6">
                       <dt className="label-mono text-muted">Jadwal</dt>

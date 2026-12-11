@@ -28,7 +28,7 @@ const schema = z.object({
   AI_SERVICE_URL: z.string().optional(),
   CLASSIFIER_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
 
-  // Layanan ML Depot (ETA pengantaran & prediksi kualitas air).
+  // Layanan ML Depot (prediksi kualitas air & RAG FAISS).
   ML_SERVICE_URL: z.string().optional(),
   ML_TIMEOUT_MS: z.coerce.number().int().positive().default(6000),
   WATER_MEDIA_DIR: z.string().default('./storage/water-checks'),

@@ -6,7 +6,6 @@ import { env } from '../../config/env.js'
 import { classifyMessage } from '../ai/classifier.js'
 import { respondToMessage } from '../ai/chat.js'
 import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
-import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { ApiError } from '../errors.js'
 import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
 import { prisma } from '../prisma.js'
@@ -353,13 +352,6 @@ async function processOrUpdateTelegramOrder({ customer, message, contactName, pr
   const fulfillmentType = draft.fulfillmentType || (draft.address ? 'DELIVERY' : 'PICKUP')
   const deliveryFee = fulfillmentType === 'DELIVERY' ? env.ORDER_DELIVERY_FEE : 0
   const totalAmount = items.length ? subtotal + deliveryFee : null
-  const totalQty = items.reduce((sum, item) => sum + item.quantity, 0) || 1
-
-  let estimatedDeliveryMinutes = null
-  if (fulfillmentType === 'DELIVERY') {
-    const eta = await estimateDeliveryEta({ quantity: totalQty }).catch(() => null)
-    estimatedDeliveryMinutes = eta?.estimatedMinutes ?? null
-  }
 
   const resolvedName = draft.customerName || customer.name || contactName || null
 
@@ -378,7 +370,6 @@ async function processOrUpdateTelegramOrder({ customer, message, contactName, pr
       subtotal: items.length ? subtotal : null,
       deliveryFee,
       totalAmount,
-      estimatedDeliveryMinutes,
       items: items.length ? { create: items } : undefined,
       events: {
         create: {
@@ -662,9 +653,6 @@ export async function handleTelegramUpdate(update) {
       ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}`
       : null
     let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`
-    if (order.estimatedDeliveryMinutes) {
-      footer += `\nPerkiraan waktu pengantaran: ±${order.estimatedDeliveryMinutes} menit.`
-    }
     if (order.paymentMethod === 'NON_TUNAI') {
       footer += `\n📌 QRIS (A/N: ${qrisMerchantName}) terlampir di atas. Setelah transfer, kirim langsung foto bukti transfer ke chat ini.`
     }

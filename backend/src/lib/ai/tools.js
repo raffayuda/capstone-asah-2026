@@ -3,7 +3,6 @@ import { convertToOpenAITool } from '@langchain/core/utils/function_calling'
 import { z } from 'zod'
 
 import { env } from '../../config/env.js'
-import { estimateDeliveryEta } from '../delivery-eta-service.js'
 import { createOrder, normalizePhone } from '../orders-service.js'
 import { prisma } from '../prisma.js'
 import { DEPOT_PROFILE_SELECT, normalizeQrisMerchantName } from '../qris.js'
@@ -33,21 +32,6 @@ const BASE_TOOL_SPECS = [
     schema: z.object({}),
   },
   {
-    name: 'estimate_delivery_eta',
-    description:
-      'Hitung estimasi waktu pengantaran galon dalam menit menggunakan model ML ETA berdasarkan jarak (km), jumlah galon, dan cuaca.',
-    schema: z.object({
-      distanceKm: z
-        .number()
-        .describe('Perkiraan jarak antar dari depot dalam kilometer (0.5 - 30).'),
-      quantity: z.number().int().optional().describe('Total jumlah galon yang dipesan.'),
-      weather: z
-        .enum(['Clear', 'Rainy', 'Foggy', 'Windy'])
-        .optional()
-        .describe('Kondisi cuaca saat ini.'),
-    }),
-  },
-  {
     name: 'check_order_status',
     description:
       'Periksa status pesanan dan status pembayaran pelanggan berdasarkan nomor pesanan (dan nomor HP/WA untuk verifikasi privasi).',
@@ -68,7 +52,6 @@ const CREATE_ORDER_TOOL_SPEC = {
     fulfillmentType: z.enum(['PICKUP', 'DELIVERY']),
     address: z.string().optional(),
     paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']),
-    deliveryDistanceKm: z.number().optional(),
     notes: z.string().optional(),
     items: z.array(
       z.object({
@@ -159,22 +142,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
       }
     }
 
-    if (name === 'estimate_delivery_eta') {
-      const eta = await estimateDeliveryEta({
-        distanceKm: Number(args.distanceKm) || 3,
-        quantity: Number(args.quantity) || 1,
-        weather: args.weather || 'Clear',
-      })
-      return {
-        ok: true,
-        estimatedMinutes: eta.estimatedMinutes,
-        minMinutes: eta.minMinutes,
-        maxMinutes: eta.maxMinutes,
-        model: eta.selectedModel,
-        source: eta.source,
-      }
-    }
-
     if (name === 'check_order_status') {
       const orderNumber = String(args.orderNumber ?? '').trim().toUpperCase()
       if (!orderNumber) {
@@ -206,7 +173,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
         paymentMethod: order.paymentMethod,
         fulfillmentType: order.fulfillmentType,
         totalAmount: order.totalAmount,
-        estimatedDeliveryMinutes: order.estimatedDeliveryMinutes,
         items: order.items.map((item) => ({
           name: item.productNameSnapshot,
           quantity: item.quantity,
@@ -221,7 +187,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
           reused: true,
           orderNumber: context.existingOrder.orderNumber,
           paymentMethod: context.existingOrder.paymentMethod,
-          estimatedDeliveryMinutes: context.existingOrder.estimatedDeliveryMinutes ?? null,
         }
       }
 
@@ -231,7 +196,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
           reused: true,
           orderNumber: context.createdOrder.orderNumber,
           paymentMethod: context.createdOrder.paymentMethod,
-          estimatedDeliveryMinutes: context.createdOrder.estimatedDeliveryMinutes ?? null,
         }
       }
 
@@ -290,7 +254,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
         fulfillmentType: args.fulfillmentType || 'PICKUP',
         address: args.address || null,
         paymentMethod: args.paymentMethod || 'TUNAI',
-        deliveryDistanceKm: args.deliveryDistanceKm ?? null,
         notes: args.notes || 'Dibuat oleh AI Agent Depot',
         items: resolvedItems,
       })
@@ -312,7 +275,6 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
         status: created.status,
         paymentMethod: created.paymentMethod,
         totalAmount: created.totalAmount,
-        estimatedDeliveryMinutes: created.estimatedDeliveryMinutes ?? null,
         trackingUrl: `${(env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')}/pesanan/${created.orderNumber}?token=${created.accessToken}`,
       }
     }

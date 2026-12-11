@@ -592,14 +592,6 @@ export function PesananDetail() {
                   <p className="mt-1.5 leading-6 text-ink-soft">{order.address}</p>
                 </div>
               ) : null}
-              {order.estimatedDeliveryMinutes ? (
-                <div className="flex justify-between gap-4 border-t border-line pt-3">
-                  <span className="text-muted">Estimasi tiba (ML)</span>
-                  <span className="font-mono text-ink">
-                    ±{order.estimatedDeliveryMinutes} menit
-                  </span>
-                </div>
-              ) : null}
             </div>
           </div>
 

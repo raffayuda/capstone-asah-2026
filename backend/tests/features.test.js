@@ -46,21 +46,6 @@ const mockServer = http.createServer(async (req, res) => {
     return
   }
 
-  if (req.url === '/predict-delivery-eta') {
-    mlRequests.push({ url: req.url, body: JSON.parse(raw || '{}') })
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(
-      JSON.stringify({
-        estimated_minutes: 24,
-        min_minutes: 18,
-        max_minutes: 30,
-        selected_model: 'ridge',
-        mae_minutes: 6.1,
-      }),
-    )
-    return
-  }
-
   if (req.url === '/predict-water-quality') {
     mlRequests.push({ url: req.url, body: JSON.parse(raw || '{}') })
     res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -154,20 +139,7 @@ after(async () => {
   await new Promise((resolve) => mockServer.close(resolve))
 })
 
-describe('Delivery ETA, Water Quality, & Telegram Bot', () => {
-  test('POST /api/public/delivery-eta memanggil ML service dan mengembalikan ETA', async () => {
-    mlRequests = []
-    const res = await request(app)
-      .post('/api/public/delivery-eta')
-      .send({ distanceKm: 4.5, weather: 'Rainy', quantity: 2 })
-      .expect(200)
-
-    assert.equal(res.body.data.estimatedMinutes, 24)
-    assert.equal(res.body.data.source, 'ml_service')
-    assert.equal(mlRequests.length, 1)
-    assert.equal(mlRequests[0].body.distance_km, 4.5)
-  })
-
+describe('Water Quality & Telegram Bot', () => {
   test('Telegram webhook menolak secret token yang salah', async () => {
     await request(app)
       .post('/api/telegram/webhook')

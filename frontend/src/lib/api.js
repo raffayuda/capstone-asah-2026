@@ -168,7 +168,6 @@ export const endpoints = {
   publicFaqs: '/public/faqs',
   publicOrderConfig: '/public/order-config',
   publicOrders: '/public/orders',
-  publicDeliveryEta: '/public/delivery-eta',
 
   orders: '/orders',
   ordersSummary: '/orders/summary',

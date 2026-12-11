@@ -2,7 +2,7 @@
 
 Platform web terpadu untuk **operasional, kasir POS, pemesanan omnichannel, asisten AI berbasis LangGraph, dan analitik Machine Learning** bagi **Depot Air Minum Tirta Mandiri**.
 
-Sistem ini dirancang untuk menggantikan pencatatan manual dengan aplikasi transaksi yang terverifikasi di server, chatbot AI yang terhubung ke basis pengetahuan resmi database depot, prediksi kualitas air & waktu antar berbasis Machine Learning, serta pembayaran QRIS yang mudah dikelola oleh pemilik depot.
+Sistem ini dirancang untuk menggantikan pencatatan manual dengan aplikasi transaksi yang terverifikasi di server, chatbot AI yang terhubung ke basis pengetahuan resmi database depot, prediksi kualitas air berbasis Machine Learning, serta pembayaran QRIS yang mudah dikelola oleh pemilik depot.
 
 ---
 
@@ -22,13 +22,12 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
 
 - **Frontend:** React 19, Vite, Tailwind CSS, shadcn/ui-style components (`frontend/`)
 - **Backend API:** Node.js, Express, Better Auth (`OWNER` & `STAFF`), Prisma ORM + PostgreSQL (`backend/`)
-- **Agentic AI Chatbot & Vector RAG:** **LangGraph (`StateGraph`)** + `@langchain/openai` mengarah ke **OpenRouter** (`5` tools: `get_depot_catalog`, `get_water_quality_status`, `estimate_delivery_eta`, `check_order_status`, `create_order_draft`), dilengkapi **sistem RAG lengkap** (unggah dokumen `.pdf`/`.txt`/`.md`/`.csv` atau teks + *overlapping text chunking* + embedding OpenRouter `nvidia/nemotron-3.5-embed-1b:free` + **FAISS `IndexFlatIP`** di FastAPI + fallback *cosine* tabel PostgreSQL `AiKnowledgeChunk`), **riwayat layanan Gen AI persisten** (`AiInteractionLog`), dan **halaman Analitik & Dasbor ML** (`/dashboard/analitik-ml` yang menyematkan Streamlit Cloud + metrik 4 model live)
+- **Agentic AI Chatbot & Vector RAG:** **LangGraph (`StateGraph`)** + `@langchain/openai` mengarah ke **OpenRouter** (`4` tools: `get_depot_catalog`, `get_water_quality_status`, `check_order_status`, `create_order_draft`), dilengkapi **sistem RAG lengkap** (unggah dokumen `.pdf`/`.txt`/`.md`/`.csv` atau teks + *overlapping text chunking* + embedding OpenRouter `nvidia/nemotron-3.5-embed-1b:free` + **FAISS `IndexFlatIP`** di FastAPI + fallback *cosine* tabel PostgreSQL `AiKnowledgeChunk`), **riwayat layanan Gen AI persisten** (`AiInteractionLog`), dan **halaman Analitik & Dasbor ML** (`/dashboard/analitik-ml` yang menyematkan Streamlit Cloud + metrik 3 model live)
 - **Vision AI Helper:** Analisa struk bukti pembayaran (`COCOK`, `NOMINAL_BEDA`, `BUKAN_STRUK`) dan inspeksi foto sampel air (`vision.js`)
-- **Layanan Machine Learning (FastAPI + scikit-learn + ONNX Runtime):**
-  1. **NLP Intent Classifier** (`TfidfVectorizer` word 1–2 + `LogisticRegression`, Accuracy/Macro-F1 `0.9619` pada test set, `0.8426` pada holdout)
-  2. **Delivery ETA Regression** (`Ridge`, MAE `6.068` menit, $R^2$ `0.8211`, dataset Kaggle [`denkuznetz/food-delivery-time-prediction`](https://www.kaggle.com/datasets/denkuznetz/food-delivery-time-prediction) Apache 2.0)
-  3. **Water Potability Tabular** (`ExtraTrees`, ROC AUC `0.6733`, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
-  4. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi + `Logistic Regression` berdasar seleksi *cross-dataset* `Kaggle ↔ Roboflow`: Mean Cross Macro-F1 `67,66%`, Mean ROC-AUC `92,91%`, Internal Test Acc `98,63%` pada `73` test; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
+- **Layanan Machine Learning (FastAPI + scikit-learn + ONNX Runtime — 3 Model Aktif):**
+  1. **NLP Intent Classifier** (`TfidfVectorizer` word 1–2 + **`Logistic Regression`**, Accuracy `0.9618`, Macro-F1 `0.9619` pada test set, `0.8426` pada holdout informal)
+  2. **Water Potability Tabular** (`ExtraTrees`, ROC AUC `0.6733`, Accuracy `0.6479`, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
+  3. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi + **`Logistic Regression`** via seleksi *cross-dataset* `Kaggle ↔ Roboflow`: **Mean Cross ROC-AUC `92,91%` (~93%)**, **Acc Toples → Alami `81,97%`**, Mean Cross Acc `71,64%`, Mean Cross Macro-F1 `67,66%`, Internal Test Acc `98,63%`; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
 
 ---
 
@@ -36,7 +35,7 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
 
 | Area | Implementasi Saat Ini |
 |---|---|
-| **Website Publik & Pemesanan Online** | Halaman beranda, katalog layanan, estimasi tiba kurir berbasis ML (`POST /api/public/delivery-eta`), pemesanan tanpa login (`/pesan`), lacak status berbasis token (`/pesanan`), pesan ulang, & ajukan langganan berkala |
+| **Website Publik & Pemesanan Online** | Halaman beranda, katalog layanan, pemesanan tanpa login (`/pesan`), lacak status berbasis token (`/pesanan`), pesan ulang, & ajukan langganan berkala |
 | **Pembayaran QRIS Statis & SumoPod** | Pemilik dapat mengunggah, mengganti nama A/N, dan mereset foto QRIS statis di database (`POST/DELETE /api/depot-profile/qris`) yang langsung tampil di web, chatbot, dan bot Telegram. Mendukung pula tautan pembayaran SumoPod opsional |
 | **Bot Telegram & WhatsApp (Fonnte)** | Mendukung mode `rules` (gratis & cepat) maupun mode `ai` (**LangGraph**), pembuatan draf pesanan otomatis, kirim barcode QRIS + terima foto bukti transfer (Telegram), notifikasi perubahan status pesanan, dan *human handover* WhatsApp |
 | **Kasir POS & Verifikasi Bukti** | Pencatatan transaksi dengan hitung total di server, unggah bukti bayar, analisa nominal struk berbantuan **Vision AI**, dan pengesahan manual staf/owner |
@@ -99,7 +98,7 @@ uvicorn app.main:app --reload --port 8000
 ### 4. Pengujian & Dokumentasi Terkait
 - **Laporan Hasil Uji & Bukti Screenshot:** [docs/TEST-REPORT.md](docs/TEST-REPORT.md) *(ringkasan 73 tes backend, 25 tes pytest ML & FAISS RAG, build frontend, dan tangkapan layar aplikasi live)*
 - **Referensi API Lengkap:** [docs/API.md](docs/API.md)
-- **Alur Pesanan, QRIS Statis, & ML ETA:** [docs/ORDER-FLOW.md](docs/ORDER-FLOW.md)
+- **Alur Pesanan & QRIS Statis:** [docs/ORDER-FLOW.md](docs/ORDER-FLOW.md)
 - **Setup Bot WhatsApp & Telegram:** [docs/WHATSAPP-SETUP.md](docs/WHATSAPP-SETUP.md)
 - **Panduan Deployment (Vercel + Render + Streamlit):** [docs/DEPLOY-VERCEL.md](docs/DEPLOY-VERCEL.md)
 - **Dokumentasi Backend:** [backend/README.md](backend/README.md)

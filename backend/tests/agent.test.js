@@ -37,11 +37,11 @@ const mockServer = http.createServer(async (req, res) => {
                 content: null,
                 tool_calls: [
                   {
-                    id: 'call_eta_1',
+                    id: 'call_water_1',
                     type: 'function',
                     function: {
-                      name: 'estimate_delivery_eta',
-                      arguments: JSON.stringify({ distanceKm: 4, quantity: 2, weather: 'Clear' }),
+                      name: 'get_water_quality_status',
+                      arguments: JSON.stringify({}),
                     },
                   },
                 ],
@@ -63,7 +63,7 @@ const mockServer = http.createServer(async (req, res) => {
           {
             message: {
               role: 'assistant',
-              content: `Perkiraan tiba sekitar ${parsedTool.estimatedMinutes} menit.`,
+              content: `Status kualitas air terbaru terpantau baik (${parsedTool.ok ? 'data resmi tersedia' : 'tidak ada data'}).`,
             },
             finish_reason: 'stop',
           },
@@ -107,15 +107,15 @@ describe('Agentic Tool-Calling Loop', () => {
 
     const result = await chatCompletion({
       model: 'mock/agent-model',
-      messages: [{ role: 'user', content: 'Estimasi antar 4 km 2 galon berapa menit?' }],
+      messages: [{ role: 'user', content: 'Bagaimana status kualitas air depot hari ini?' }],
       tools: getAgentTools(),
       onToolCall: (name, args) => executeAgentTool(name, args, { channel: 'WEB' }),
     })
 
     assert.equal(upstreamRequests.length, 2)
-    assert.ok(Array.isArray(upstreamRequests[0].tools) && upstreamRequests[0].tools.length >= 4)
-    assert.deepEqual(result.toolCalls, [{ name: 'estimate_delivery_eta', ok: true }])
-    assert.match(result.content, /Perkiraan tiba sekitar \d+ menit\./)
+    assert.ok(Array.isArray(upstreamRequests[0].tools) && upstreamRequests[0].tools.length >= 3)
+    assert.deepEqual(result.toolCalls, [{ name: 'get_water_quality_status', ok: true }])
+    assert.match(result.content, /Status kualitas air terbaru/)
   })
 
   test('fallback otomatis tanpa tools jika provider menolak parameter tools', async () => {
@@ -140,9 +140,9 @@ describe('Agentic Tool-Calling Loop', () => {
     upstreamRequests = []
 
     const result = await respondToMessage({
-      text: 'Kalau antar 4 km 2 galon kira-kira berapa menit?',
+      text: 'Kualitas air RO hari ini aman gak ya?',
       history: [{ role: 'user', content: 'Halo min' }],
-      classification: { available: true, label: 'pemesanan' },
+      classification: { available: true, label: 'informasi_umum' },
       context: { channel: 'WEB', allowOrderCreation: true, persistLog: false },
     })
 
@@ -151,7 +151,7 @@ describe('Agentic Tool-Calling Loop', () => {
     assert.equal(upstreamRequests.length, 2)
     assert.equal(upstreamRequests[0].messages[0].role, 'system')
     assert.match(upstreamRequests[0].messages[0].content, /LANGGRAPH/i)
-    assert.deepEqual(result.toolCalls, [{ name: 'estimate_delivery_eta', ok: true }])
-    assert.match(result.reply, /Perkiraan tiba sekitar \d+ menit\./)
+    assert.deepEqual(result.toolCalls, [{ name: 'get_water_quality_status', ok: true }])
+    assert.match(result.reply, /Status kualitas air terbaru/)
   })
 })
