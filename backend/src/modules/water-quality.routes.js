@@ -1,11 +1,10 @@
-import fs from 'node:fs'
-
 import { Router } from 'express'
 import { z } from 'zod'
 
 import { requireAuth } from '../lib/auth.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import { resolveMediaFromSources, sendImageBuffer } from '../lib/media-helper.js'
 import { prisma } from '../lib/prisma.js'
 import { validate } from '../lib/validate.js'
 import {
@@ -72,19 +71,33 @@ router.get(
   '/water-quality/checks/:id/photo',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const check = await prisma.waterQualityCheck.findUnique({ where: { id: req.params.id } })
-    if (!check || !check.photoStorageKey) {
+    const check = await prisma.waterQualityCheck.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, photoData: true, photoStorageKey: true, photoMimeType: true },
+    })
+    if (!check || (!check.photoStorageKey && !check.photoData)) {
       throw ApiError.notFound('Foto pemeriksaan air tidak ditemukan.')
     }
 
-    const filePath = waterPhotoAbsolutePath(check.photoStorageKey)
-    if (!fs.existsSync(filePath)) {
+    const filePath = check.photoStorageKey ? waterPhotoAbsolutePath(check.photoStorageKey) : null
+    const buffer = await resolveMediaFromSources({
+      dbBuffer: check.photoData,
+      diskPath: filePath,
+      onRecover: (buf) =>
+        prisma.waterQualityCheck.update({
+          where: { id: check.id },
+          data: { photoData: buf },
+        }),
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas foto pemeriksaan tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', check.photoMimeType || 'image/jpeg')
-    res.setHeader('Content-Disposition', 'inline')
-    res.sendFile(filePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: check.photoMimeType || 'image/jpeg',
+    })
   }),
 )
 

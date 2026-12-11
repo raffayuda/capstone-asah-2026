@@ -267,6 +267,7 @@ async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
         originalFileName: `wa-${fileName}`,
         mimeType,
         fileSize: buffer.length,
+        imageData: buffer,
         uploadedAt: new Date(),
         verificationStatus: 'UNVERIFIED',
         verifiedAt: null,
@@ -279,6 +280,7 @@ async function attachWhatsappProof({ orderId, fileName, mimeType, buffer }) {
         originalFileName: `wa-${fileName}`,
         mimeType,
         fileSize: buffer.length,
+        imageData: buffer,
         note: 'Bukti transfer dikirim via WhatsApp',
       },
     })
@@ -502,7 +504,12 @@ async function downloadAttachment({ messageId, url, extension }) {
 
     await prisma.whatsappMessage.update({
       where: { id: messageId },
-      data: { mediaStorageKey: fileName, mediaMimeType: mimeType, mediaSize: buffer.length },
+      data: {
+        mediaStorageKey: fileName,
+        mediaMimeType: mimeType,
+        mediaSize: buffer.length,
+        mediaData: buffer,
+      },
     })
 
     return { fileName, mimeType, buffer }

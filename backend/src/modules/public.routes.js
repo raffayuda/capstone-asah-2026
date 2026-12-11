@@ -29,6 +29,7 @@ import {
 } from '../lib/qris.js'
 import { handleSumopodEvent, startOrderPayment } from '../lib/payments/order-payments.js'
 import { isSumopodConfigured, verifySumopodWebhook } from '../lib/payments/sumopod.js'
+import { resolveOrderProofBuffer, sendImageBuffer } from '../lib/media-helper.js'
 import { rateLimit } from '../lib/rate-limit.js'
 import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
@@ -247,14 +248,22 @@ router.get(
 
     if (!proof) throw ApiError.notFound('Pesanan ini belum memiliki bukti pembayaran.')
 
-    const absolutePath = proofAbsolutePath(proof.storageKey)
-    if (!fs.existsSync(absolutePath)) {
+    const proofDiskPath = proof.storageKey ? proofAbsolutePath(proof.storageKey) : null
+    const buffer = await resolveOrderProofBuffer({
+      orderId: req.order.id,
+      proof,
+      proofDiskPath,
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas bukti pembayaran tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', proof.mimeType || 'application/octet-stream')
-    res.setHeader('Content-Disposition', 'inline')
-    res.sendFile(absolutePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: proof.mimeType,
+      fileName: proof.originalFileName,
+    })
   }),
 )
 

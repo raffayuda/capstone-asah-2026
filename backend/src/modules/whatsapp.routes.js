@@ -9,6 +9,11 @@ import { requireAuth, requireRole } from '../lib/auth.js'
 import { botSettingsPatchSchema, updateChannelBotSettings } from '../lib/bot-settings.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import {
+  fetchRemoteMediaBuffer,
+  resolveMediaFromSources,
+  sendImageBuffer,
+} from '../lib/media-helper.js'
 import { prisma } from '../lib/prisma.js'
 import {
   buildTransactionItems,
@@ -94,7 +99,28 @@ const detailInclude = {
   convertedTransaction: {
     select: { id: true, transactionNumber: true, totalAmount: true, status: true },
   },
-  messages: { orderBy: { createdAt: 'asc' }, take: 100 },
+  messages: {
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+    select: {
+      id: true,
+      direction: true,
+      device: true,
+      sender: true,
+      contactName: true,
+      body: true,
+      inboxId: true,
+      dedupeKey: true,
+      mediaUrl: true,
+      mediaStorageKey: true,
+      mediaMimeType: true,
+      mediaSize: true,
+      classificationLabel: true,
+      classificationConfidence: true,
+      orderId: true,
+      createdAt: true,
+    },
+  },
 }
 
 function timingSafeEqual(a, b) {
@@ -397,6 +423,24 @@ router.get(
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
+        select: {
+          id: true,
+          direction: true,
+          device: true,
+          sender: true,
+          contactName: true,
+          body: true,
+          inboxId: true,
+          dedupeKey: true,
+          mediaUrl: true,
+          mediaStorageKey: true,
+          mediaMimeType: true,
+          mediaSize: true,
+          classificationLabel: true,
+          classificationConfidence: true,
+          orderId: true,
+          createdAt: true,
+        },
       }),
       prisma.whatsappMessage.count({ where }),
     ])
@@ -416,21 +460,39 @@ router.get(
   asyncHandler(async (req, res) => {
     const message = await prisma.whatsappMessage.findUnique({
       where: { id: req.params.id },
-      select: { mediaStorageKey: true, mediaMimeType: true },
+      select: {
+        id: true,
+        mediaData: true,
+        mediaStorageKey: true,
+        mediaMimeType: true,
+        mediaUrl: true,
+      },
     })
 
-    if (!message?.mediaStorageKey) {
+    if (!message || (!message.mediaStorageKey && !message.mediaData && !message.mediaUrl)) {
       throw ApiError.notFound('Lampiran tidak tersedia.')
     }
 
-    const absolutePath = whatsappMediaPath(message.mediaStorageKey)
-    if (!fs.existsSync(absolutePath)) {
+    const absolutePath = message.mediaStorageKey ? whatsappMediaPath(message.mediaStorageKey) : null
+    const buffer = await resolveMediaFromSources({
+      dbBuffer: message.mediaData,
+      diskPath: absolutePath,
+      fallbackFetchers: [() => fetchRemoteMediaBuffer(message.mediaUrl)],
+      onRecover: (buf) =>
+        prisma.whatsappMessage.update({
+          where: { id: message.id },
+          data: { mediaData: buf },
+        }),
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas lampiran tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', message.mediaMimeType || 'application/octet-stream')
-    res.setHeader('Content-Disposition', 'inline')
-    res.sendFile(absolutePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: message.mediaMimeType || 'application/octet-stream',
+    })
   }),
 )
 

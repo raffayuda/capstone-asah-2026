@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 
 import { Router } from 'express'
 import { z } from 'zod'
@@ -9,6 +8,11 @@ import { requireAuth, requireRole } from '../lib/auth.js'
 import { botSettingsPatchSchema, updateChannelBotSettings } from '../lib/bot-settings.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import {
+  fetchTelegramFileBuffer,
+  resolveMediaFromSources,
+  sendImageBuffer,
+} from '../lib/media-helper.js'
 import { prisma } from '../lib/prisma.js'
 import { handleTelegramUpdate, telegramMediaPath } from '../lib/telegram/bot.js'
 import {
@@ -133,7 +137,23 @@ router.get(
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: {
+        select: {
+          id: true,
+          direction: true,
+          chatId: true,
+          username: true,
+          contactName: true,
+          body: true,
+          messageId: true,
+          dedupeKey: true,
+          mediaFileId: true,
+          mediaStorageKey: true,
+          mediaMimeType: true,
+          mediaSize: true,
+          classificationLabel: true,
+          classificationConfidence: true,
+          orderId: true,
+          createdAt: true,
           order: { select: { id: true, orderNumber: true, status: true } },
         },
       }),
@@ -147,19 +167,40 @@ router.get(
   '/telegram/messages/:id/media',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const row = await prisma.telegramMessage.findUnique({ where: { id: req.params.id } })
-    if (!row || !row.mediaStorageKey) {
+    const row = await prisma.telegramMessage.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        mediaData: true,
+        mediaFileId: true,
+        mediaStorageKey: true,
+        mediaMimeType: true,
+      },
+    })
+    if (!row || (!row.mediaStorageKey && !row.mediaData && !row.mediaFileId)) {
       throw ApiError.notFound('Lampiran pesan Telegram tidak ditemukan.')
     }
 
-    const filePath = telegramMediaPath(row.mediaStorageKey)
-    if (!fs.existsSync(filePath)) {
+    const filePath = row.mediaStorageKey ? telegramMediaPath(row.mediaStorageKey) : null
+    const buffer = await resolveMediaFromSources({
+      dbBuffer: row.mediaData,
+      diskPath: filePath,
+      fallbackFetchers: [() => fetchTelegramFileBuffer(row.mediaFileId)],
+      onRecover: (buf) =>
+        prisma.telegramMessage.update({
+          where: { id: row.id },
+          data: { mediaData: buf },
+        }),
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas lampiran tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', row.mediaMimeType || 'image/jpeg')
-    res.setHeader('Content-Disposition', 'inline')
-    res.sendFile(filePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: row.mediaMimeType || 'image/jpeg',
+    })
   }),
 )
 

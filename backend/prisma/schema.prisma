@@ -141,6 +141,7 @@ model PaymentProof {
   originalFileName   String
   mimeType           String
   fileSize           Int
+  imageData          Bytes?
   uploadedById       String
   uploadedAt         DateTime  @default(now())
   verificationStatus String    @default("UNVERIFIED")
@@ -347,6 +348,7 @@ model OrderPaymentProof {
   originalFileName   String
   mimeType           String
   fileSize           Int
+  imageData          Bytes?
   uploadedAt         DateTime  @default(now())
   verificationStatus String    @default("UNVERIFIED")
   verifiedAt         DateTime?
@@ -413,6 +415,7 @@ model WhatsappMessage {
   mediaStorageKey          String?
   mediaMimeType            String?
   mediaSize                Int?
+  mediaData                Bytes?
   classificationLabel      String?
   classificationConfidence Float?
   orderId                  String?
@@ -439,6 +442,7 @@ model TelegramMessage {
   mediaStorageKey          String?
   mediaMimeType            String?
   mediaSize                Int?
+  mediaData                Bytes?
   classificationLabel      String?
   classificationConfidence Float?
   orderId                  String?
@@ -476,6 +480,7 @@ model WaterQualityCheck {
   turbidityNtu       Float?
   photoStorageKey    String?
   photoMimeType      String?
+  photoData          Bytes?
   visualLabel        String?
   visualConfidence   Float?
   visualNotes        String?

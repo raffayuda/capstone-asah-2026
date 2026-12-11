@@ -9,6 +9,7 @@ import { env } from '../config/env.js'
 import { getDemandForecasting } from './analytics-service.js'
 import { describeWaterPhoto } from './ai/vision.js'
 import { ApiError } from './errors.js'
+import { readUploadedFileBuffer } from './media-helper.js'
 import { prisma } from './prisma.js'
 import { effectiveUploadLimit, resolveStorageDir } from './storage-path.js'
 
@@ -177,7 +178,25 @@ export async function getWaterQualityOverview() {
     prisma.waterQualityCheck.findMany({
       orderBy: { checkedAt: 'desc' },
       take: 30,
-      include: {
+      select: {
+        id: true,
+        filterId: true,
+        ph: true,
+        tdsPpm: true,
+        turbidityNtu: true,
+        photoStorageKey: true,
+        photoMimeType: true,
+        visualLabel: true,
+        visualConfidence: true,
+        visualNotes: true,
+        tabularProbability: true,
+        riskStatus: true,
+        reasons: true,
+        recommendedAction: true,
+        filterLitersUsed: true,
+        notes: true,
+        checkedById: true,
+        checkedAt: true,
         filter: { select: { id: true, name: true, filterType: true } },
         checkedBy: { select: { id: true, name: true } },
       },
@@ -242,12 +261,15 @@ export async function createWaterQualityCheck({
   const filterUsageRatio =
     filter && filter.capacityLiters > 0 ? filterLitersUsed / filter.capacityLiters : null
 
+  let imageBuffer = null
   let imageBase64 = null
   let base64DataUrl = null
-  if (file?.path) {
-    const buffer = await fs.readFile(file.path)
-    imageBase64 = buffer.toString('base64')
-    base64DataUrl = `data:${file.mimetype};base64,${imageBase64}`
+  if (file) {
+    imageBuffer = await readUploadedFileBuffer(file)
+    if (imageBuffer && imageBuffer.length > 0) {
+      imageBase64 = imageBuffer.toString('base64')
+      base64DataUrl = `data:${file.mimetype};base64,${imageBase64}`
+    }
   }
 
   let mlResult = null
@@ -325,6 +347,7 @@ export async function createWaterQualityCheck({
       turbidityNtu,
       photoStorageKey: file?.path ? path.basename(file.path) : null,
       photoMimeType: file?.mimetype ?? null,
+      photoData: imageBuffer,
       visualLabel,
       visualConfidence,
       visualNotes: visionResult?.description ?? null,
@@ -336,7 +359,25 @@ export async function createWaterQualityCheck({
       notes: notes ? String(notes).trim().slice(0, 500) : null,
       checkedById,
     },
-    include: {
+    select: {
+      id: true,
+      filterId: true,
+      ph: true,
+      tdsPpm: true,
+      turbidityNtu: true,
+      photoStorageKey: true,
+      photoMimeType: true,
+      visualLabel: true,
+      visualConfidence: true,
+      visualNotes: true,
+      tabularProbability: true,
+      riskStatus: true,
+      reasons: true,
+      recommendedAction: true,
+      filterLitersUsed: true,
+      notes: true,
+      checkedById: true,
+      checkedAt: true,
       filter: { select: { id: true, name: true, filterType: true } },
       checkedBy: { select: { id: true, name: true } },
     },

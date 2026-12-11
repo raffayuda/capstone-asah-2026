@@ -20,6 +20,7 @@ import {
   generateTransactionNumber,
   sumItems,
 } from './transactions-service.js'
+import { readUploadedFileBuffer, resolveOrderProofBuffer } from './media-helper.js'
 import { proofAbsolutePath } from './upload.js'
 
 /**
@@ -573,6 +574,7 @@ export async function attachOrderProof({ orderId, file }) {
 
   const storageKey = path.basename(file.path)
   const previousKey = order.proof?.storageKey ?? null
+  const imageBuffer = await readUploadedFileBuffer(file)
 
   const proof = await prisma.$transaction(async (tx) => {
     const saved = await tx.orderPaymentProof.upsert({
@@ -582,6 +584,7 @@ export async function attachOrderProof({ orderId, file }) {
         originalFileName: file.originalname,
         mimeType: file.mimetype,
         fileSize: file.size,
+        imageData: imageBuffer,
         uploadedAt: new Date(),
         verificationStatus: PROOF_VERIFICATION.UNVERIFIED,
         verifiedAt: null,
@@ -594,6 +597,7 @@ export async function attachOrderProof({ orderId, file }) {
         originalFileName: file.originalname,
         mimeType: file.mimetype,
         fileSize: file.size,
+        imageData: imageBuffer,
       },
     })
 
@@ -632,8 +636,12 @@ export async function analyzeAndAnnotateOrderProof({ orderId }) {
   if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
   if (!order.proof) throw ApiError.unprocessable('Pesanan ini belum memiliki bukti pembayaran.')
 
-  const absPath = proofAbsolutePath(order.proof.storageKey)
-  const buffer = await fs.readFile(absPath).catch(() => null)
+  const absPath = order.proof.storageKey ? proofAbsolutePath(order.proof.storageKey) : null
+  const buffer = await resolveOrderProofBuffer({
+    orderId,
+    proof: order.proof,
+    proofDiskPath: absPath,
+  })
   if (!buffer || buffer.length === 0) return null
 
   const mime = order.proof.mimeType || 'image/jpeg'

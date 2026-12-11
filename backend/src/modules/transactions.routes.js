@@ -12,6 +12,11 @@ import {
   generateTransactionNumber,
   sumItems,
 } from '../lib/transactions-service.js'
+import {
+  readUploadedFileBuffer,
+  resolveMediaFromSources,
+  sendImageBuffer,
+} from '../lib/media-helper.js'
 import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
 import { dayRangeToUtc, isValidDateKey, jakartaDateKey } from '../lib/datetime.js'
@@ -56,7 +61,19 @@ const detailInclude = {
   cashier: { select: { id: true, name: true, username: true, role: true } },
   cancelledBy: { select: { id: true, name: true, username: true, role: true } },
   proof: {
-    include: {
+    select: {
+      id: true,
+      transactionId: true,
+      storageKey: true,
+      originalFileName: true,
+      mimeType: true,
+      fileSize: true,
+      uploadedById: true,
+      uploadedAt: true,
+      verificationStatus: true,
+      verifiedAt: true,
+      verifiedById: true,
+      verificationNote: true,
       uploadedBy: { select: { id: true, name: true, username: true } },
       verifiedBy: { select: { id: true, name: true, username: true } },
     },
@@ -216,11 +233,14 @@ router.post(
       throw ApiError.unprocessable('Transaksi yang dibatalkan tidak dapat menerima bukti.')
     }
 
+    const imageBuffer = await readUploadedFileBuffer(req.file)
+
     const proofData = {
       storageKey: req.file.filename,
       originalFileName: req.file.originalname,
       mimeType: req.file.mimetype,
       fileSize: req.file.size,
+      imageData: imageBuffer,
       uploadedById: req.auth.user.id,
       uploadedAt: new Date(),
       verificationStatus: 'UNVERIFIED',
@@ -261,15 +281,31 @@ router.get(
       throw ApiError.notFound('Bukti pembayaran belum tersedia.')
     }
 
-    const absolutePath = proofAbsolutePath(proof.storageKey)
+    const stored = await prisma.paymentProof.findUnique({
+      where: { transactionId: transaction.id },
+      select: { imageData: true, storageKey: true, mimeType: true, originalFileName: true },
+    })
 
-    if (!fs.existsSync(absolutePath)) {
+    const absolutePath = stored?.storageKey ? proofAbsolutePath(stored.storageKey) : null
+    const buffer = await resolveMediaFromSources({
+      dbBuffer: stored?.imageData,
+      diskPath: absolutePath,
+      onRecover: (buf) =>
+        prisma.paymentProof.update({
+          where: { transactionId: transaction.id },
+          data: { imageData: buf },
+        }),
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas bukti pembayaran tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', proof.mimeType)
-    res.setHeader('Content-Disposition', `inline; filename="${proof.originalFileName}"`)
-    res.sendFile(absolutePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: stored?.mimeType || proof.mimeType,
+      fileName: stored?.originalFileName || proof.originalFileName,
+    })
   }),
 )
 

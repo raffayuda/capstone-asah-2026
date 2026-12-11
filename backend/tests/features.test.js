@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import http from 'node:http'
 import { after, before, describe, test } from 'node:test'
 
@@ -84,6 +85,8 @@ const { default: request } = await import('supertest')
 const { createApp } = await import('../src/app.js')
 const { createInternalUser } = await import('../src/lib/auth-config.js')
 const { prisma } = await import('../src/lib/prisma.js')
+const { proofAbsolutePath } = await import('../src/lib/upload.js')
+const { waterPhotoAbsolutePath } = await import('../src/lib/water-quality-service.js')
 
 const app = createApp()
 let ownerAgent
@@ -211,6 +214,22 @@ describe('Water Quality & Telegram Bot', () => {
     })
     assert.equal(updatedOrder.paymentStatus, 'MENUNGGU_VERIFIKASI')
     assert.ok(updatedOrder.proof, 'OrderPaymentProof harus terlampir dari foto Telegram')
+    assert.ok(updatedOrder.proof.imageData?.length > 0, 'imageData harus tersimpan persisten di DB')
+
+    // Simulasikan hilangnya berkas /tmp serverless: bukti tetap 200 dari database & fallback Telegram
+    fs.rmSync(proofAbsolutePath(updatedOrder.proof.storageKey), { force: true })
+    const proofFromDb = await ownerAgent.get(`/api/orders/${order.id}/proof`).expect(200)
+    assert.equal(Buffer.compare(proofFromDb.body, ONE_PIXEL_PNG), 0)
+
+    await prisma.orderPaymentProof.update({ where: { orderId: order.id }, data: { imageData: null } })
+    await prisma.telegramMessage.updateMany({ where: { orderId: order.id }, data: { mediaData: null } })
+    const proofRecovered = await ownerAgent.get(`/api/orders/${order.id}/proof`).expect(200)
+    assert.equal(Buffer.compare(proofRecovered.body, ONE_PIXEL_PNG), 0)
+    const refilled = await prisma.orderPaymentProof.findUnique({
+      where: { orderId: order.id },
+      select: { imageData: true },
+    })
+    assert.ok(refilled?.imageData?.length > 0, 'imageData harus ter-backfill otomatis dari Telegram file_id')
 
     // 4. Uji format bernomor (kasus nyata): 1. Raffa / 2. 19L / 3. diantar ( Jalan Sudirman ) / 4. non-tunai (qris)
     tgRequests.length = 0
@@ -285,10 +304,13 @@ describe('Water Quality & Telegram Bot', () => {
     assert.equal(checkRes.body.data.riskStatus, 'AMAN')
     assert.equal(checkRes.body.data.visualLabel, 'CLEAN')
     assert.ok(checkRes.body.data.photoStorageKey)
+    assert.equal('photoData' in checkRes.body.data, false)
 
-    await ownerAgent
+    fs.rmSync(waterPhotoAbsolutePath(checkRes.body.data.photoStorageKey), { force: true })
+    const waterPhotoRes = await ownerAgent
       .get(`/api/water-quality/checks/${checkRes.body.data.id}/photo`)
       .expect(200)
+    assert.equal(Buffer.compare(waterPhotoRes.body, ONE_PIXEL_PNG), 0)
 
     await ownerAgent
       .post(`/api/water-quality/filters/${filterId}/service`)

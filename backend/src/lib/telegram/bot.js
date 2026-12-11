@@ -183,6 +183,7 @@ async function attachTelegramProof({ orderId, fileName, mimeType, buffer }) {
         originalFileName: `tg-${fileName}`,
         mimeType,
         fileSize: buffer.length,
+        imageData: buffer,
         uploadedAt: new Date(),
         verificationStatus: 'UNVERIFIED',
         verifiedAt: null,
@@ -195,6 +196,7 @@ async function attachTelegramProof({ orderId, fileName, mimeType, buffer }) {
         originalFileName: `tg-${fileName}`,
         mimeType,
         fileSize: buffer.length,
+        imageData: buffer,
         note: 'Bukti transfer dikirim via Telegram',
       },
     })
@@ -445,6 +447,7 @@ export async function handleTelegramUpdate(update) {
         mediaStorageKey: attachment?.fileName ?? null,
         mediaMimeType: attachment?.mimeType ?? null,
         mediaSize: attachment?.buffer?.length ?? null,
+        mediaData: attachment?.buffer ?? null,
         classificationLabel: classification.available ? classification.label : `rules:${intent}`,
         classificationConfidence: classification.available ? classification.confidence : null,
       },

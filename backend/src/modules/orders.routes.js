@@ -1,11 +1,10 @@
-import fs from 'node:fs'
-
 import { Router } from 'express'
 import { z } from 'zod'
 
 import { requireAuth, requireRole } from '../lib/auth.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import { resolveOrderProofBuffer, sendImageBuffer } from '../lib/media-helper.js'
 import { notifyOrderStatus } from '../lib/order-notify.js'
 import {
   ORDER_STATUS_VALUES,
@@ -220,14 +219,22 @@ router.get(
 
     if (!proof) throw ApiError.notFound('Pesanan ini belum memiliki bukti pembayaran.')
 
-    const absolutePath = proofAbsolutePath(proof.storageKey)
-    if (!fs.existsSync(absolutePath)) {
+    const proofDiskPath = proof.storageKey ? proofAbsolutePath(proof.storageKey) : null
+    const buffer = await resolveOrderProofBuffer({
+      orderId: req.params.id,
+      proof,
+      proofDiskPath,
+    })
+
+    if (!buffer) {
       throw ApiError.notFound('Berkas bukti pembayaran tidak ditemukan pada penyimpanan.')
     }
 
-    res.setHeader('Content-Type', proof.mimeType || 'application/octet-stream')
-    res.setHeader('Content-Disposition', 'inline')
-    res.sendFile(absolutePath)
+    sendImageBuffer(res, {
+      buffer,
+      mimeType: proof.mimeType,
+      fileName: proof.originalFileName,
+    })
   }),
 )
 
@@ -238,6 +245,17 @@ router.post(
     const analysis = await analyzeAndAnnotateOrderProof({ orderId: req.params.id })
     const proof = await prisma.orderPaymentProof.findUnique({
       where: { orderId: req.params.id },
+      select: {
+        id: true,
+        orderId: true,
+        originalFileName: true,
+        mimeType: true,
+        fileSize: true,
+        uploadedAt: true,
+        verificationStatus: true,
+        verifiedAt: true,
+        note: true,
+      },
     })
     res.json({ data: { analysis, proof } })
   }),
