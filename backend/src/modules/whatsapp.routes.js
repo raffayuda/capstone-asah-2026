@@ -5,7 +5,8 @@ import { Router } from 'express'
 import { z } from 'zod'
 
 import { env } from '../config/env.js'
-import { requireAuth } from '../lib/auth.js'
+import { requireAuth, requireRole } from '../lib/auth.js'
+import { botSettingsPatchSchema, updateChannelBotSettings } from '../lib/bot-settings.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
 import { prisma } from '../lib/prisma.js'
@@ -16,7 +17,11 @@ import {
 } from '../lib/transactions-service.js'
 import { validate } from '../lib/validate.js'
 import { handleInboundMessage, whatsappMediaPath } from '../lib/whatsapp/bot.js'
-import { isWhatsappConfigured, isWhatsappEnabled, sendWhatsappMessage } from '../lib/whatsapp/fonnte.js'
+import {
+  getWhatsappConfig,
+  isWhatsappConfigured,
+  sendWhatsappMessage,
+} from '../lib/whatsapp/fonnte.js'
 import { cancelOrder, completeOrder } from '../lib/orders-service.js'
 
 const router = Router()
@@ -162,7 +167,8 @@ router.get(
   '/whatsapp/status',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const [orderCount, pendingCount, messageCount] = await Promise.all([
+    const [config, orderCount, pendingCount, messageCount] = await Promise.all([
+      getWhatsappConfig(),
       prisma.order.count(),
       prisma.order.count({ where: { status: 'BARU' } }),
       prisma.whatsappMessage.count(),
@@ -170,11 +176,29 @@ router.get(
 
     res.json({
       data: {
-        configured: isWhatsappConfigured(),
-        botEnabled: isWhatsappEnabled(),
-        autoOrder: env.WA_AUTO_ORDER,
-        webhookReady: Boolean(env.WA_WEBHOOK_SECRET?.trim()),
-        device: env.WA_DEVICE ?? null,
+        ...config,
+        stats: { orders: orderCount, pendingOrders: pendingCount, messages: messageCount },
+      },
+    })
+  }),
+)
+
+router.patch(
+  '/whatsapp/settings',
+  requireAuth,
+  requireRole('OWNER'),
+  validate(botSettingsPatchSchema),
+  asyncHandler(async (req, res) => {
+    const [config, orderCount, pendingCount, messageCount] = await Promise.all([
+      updateChannelBotSettings('whatsapp', req.body, req.auth.user.id),
+      prisma.order.count(),
+      prisma.order.count({ where: { status: 'BARU' } }),
+      prisma.whatsappMessage.count(),
+    ])
+
+    res.json({
+      data: {
+        ...config,
         stats: { orders: orderCount, pendingOrders: pendingCount, messages: messageCount },
       },
     })

@@ -2,6 +2,7 @@ import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { BotControlCard } from '@/components/bot-control-card'
 import { PageHeader } from '@/components/page-header'
 import { ErrorState, LoadingState } from '@/components/state-blocks'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -298,6 +299,7 @@ export function PengaturanAi() {
         title="Pengaturan Model AI"
         description="Pilih model generatif OpenRouter. Tempel (copas) ID model dari openrouter.ai/models, lalu simpan."
       />
+      <BotControlCard />
       <PengaturanAiContent settings={data?.data ?? null} />
     </div>
   )

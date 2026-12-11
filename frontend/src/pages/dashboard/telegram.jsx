@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { getBotBadgeMeta } from '@/components/bot-control-card'
 import { PageHeader } from '@/components/page-header'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +17,14 @@ import {
 } from '@/components/ui/card'
 import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/context/auth-context'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, mediaUrl, pickItems } from '@/lib/api'
@@ -44,6 +53,35 @@ export function TelegramPage() {
     typeof window !== 'undefined' ? `${window.location.origin}/api/telegram/webhook` : '',
   )
   const [settingWebhook, setSettingWebhook] = useState(false)
+  const [savingBot, setSavingBot] = useState(false)
+
+  async function handleUpdateBot(patch) {
+    setSavingBot(true)
+    try {
+      await api.patch(endpoints.telegramSettings, patch)
+      await statusRes.reload()
+      if ('enabled' in patch) {
+        toast.success(`Bot Telegram ${patch.enabled ? 'diaktifkan' : 'dinonaktifkan'}.`)
+      } else if ('replyMode' in patch) {
+        toast.success(
+          `Mode balasan Telegram diubah ke ${patch.replyMode === 'ai' ? 'AI Generatif' : 'Aturan Depot'}.`,
+        )
+      } else if ('autoOrder' in patch) {
+        toast.success(
+          `Auto draf pesanan Telegram ${patch.autoOrder ? 'diaktifkan' : 'dinonaktifkan'}.`,
+        )
+      }
+    } catch (error) {
+      toast.error(error?.message || 'Gagal memperbarui pengaturan Bot Telegram.')
+    } finally {
+      setSavingBot(false)
+    }
+  }
+
+  const tgBadge = getBotBadgeMeta(status)
+  const tgSettingEnabled = Boolean(status?.settingEnabled)
+  const tgAutoOrder = Boolean(status?.autoOrder)
+  const tgReplyMode = status?.replyMode === 'ai' ? 'ai' : 'rules'
 
   async function handleSend(event) {
     event.preventDefault()
@@ -113,21 +151,71 @@ export function TelegramPage() {
             <CardHeader>
               <CardTitle className="flex items-center justify-between text-base">
                 <span>Status Bot Telegram</span>
-                <Badge variant={status?.enabled ? 'success' : 'warning'}>
-                  {status?.enabled ? 'Aktif' : status?.configured ? 'Token siap (Nonaktif)' : 'Belum dikonfigurasi'}
-                </Badge>
+                <Badge variant={tgBadge.variant}>{tgBadge.label}</Badge>
               </CardTitle>
               <CardDescription>
                 {status?.bot
                   ? `Terhubung sebagai @${status.bot.username} (${status.bot.firstName})`
-                  : 'Isi TELEGRAM_BOT_TOKEN & TELEGRAM_BOT_ENABLED=true di environment backend.'}
+                  : status?.configured
+                    ? tgSettingEnabled
+                      ? 'Bot Telegram aktif membalas pesan masuk.'
+                      : 'Bot dimatikan dari dashboard. Pesan masuk tetap tercatat tanpa balasan otomatis.'
+                    : 'Isi TELEGRAM_BOT_TOKEN di environment server agar bot dapat mengirim balasan.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5 text-sm">
-              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                <p>Mode balasan: <strong>{status?.replyMode || 'rules'}</strong></p>
-                <p>Auto draf pesanan: <strong>{status?.autoOrder ? 'Aktif' : 'Nonaktif'}</strong></p>
-                <p>Secret webhook: <strong>{status?.webhookReady ? 'Terisi' : 'Belum diisi'}</strong></p>
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-slate-800">Aktifkan Bot Telegram</p>
+                    <p className="text-[11px] text-slate-500">
+                      Matikan sementara jika admin sedang membalas manual.
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Aktifkan Bot Telegram"
+                    checked={tgSettingEnabled}
+                    disabled={!isOwner || savingBot || !status}
+                    onCheckedChange={(checked) => handleUpdateBot({ enabled: checked })}
+                  />
+                </div>
+
+                <div className="space-y-1 border-t border-slate-200 pt-2.5">
+                  <p className="font-medium text-slate-800">Mode balasan</p>
+                  <Select
+                    value={tgReplyMode}
+                    disabled={!isOwner || savingBot || !status}
+                    onValueChange={(value) => handleUpdateBot({ replyMode: value })}
+                  >
+                    <SelectTrigger aria-label="Mode balasan Bot Telegram" className="h-9 bg-white text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="rules">Aturan Cepat Depot (rules)</SelectItem>
+                      <SelectItem value="ai">AI Generatif + Knowledge RAG (ai)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2.5">
+                  <div>
+                    <p className="font-medium text-slate-800">Auto draf pesanan</p>
+                    <p className="text-[11px] text-slate-500">
+                      Ekstrak pesanan otomatis dari chat pelanggan Telegram.
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Auto draf pesanan Bot Telegram"
+                    checked={tgAutoOrder}
+                    disabled={!isOwner || savingBot || !status}
+                    onCheckedChange={(checked) => handleUpdateBot({ autoOrder: checked })}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                  <span>Secret webhook</span>
+                  <strong>{status?.webhookReady ? 'Terisi' : 'Belum diisi'}</strong>
+                </div>
               </div>
 
               {isOwner ? (

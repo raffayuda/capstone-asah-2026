@@ -6,14 +6,15 @@ import { z } from 'zod'
 
 import { env } from '../config/env.js'
 import { requireAuth, requireRole } from '../lib/auth.js'
+import { botSettingsPatchSchema, updateChannelBotSettings } from '../lib/bot-settings.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
 import { prisma } from '../lib/prisma.js'
 import { handleTelegramUpdate, telegramMediaPath } from '../lib/telegram/bot.js'
 import {
+  getTelegramConfig,
   getTelegramMe,
   isTelegramConfigured,
-  isTelegramEnabled,
   sendTelegramMessage,
   setTelegramWebhook,
 } from '../lib/telegram/client.js'
@@ -78,18 +79,36 @@ router.get(
   '/telegram/status',
   requireAuth,
   asyncHandler(async (req, res) => {
+    const config = await getTelegramConfig()
     let bot = null
-    if (isTelegramConfigured()) {
+    if (config.configured) {
       bot = await getTelegramMe().catch(() => null)
     }
 
     res.json({
       data: {
-        configured: isTelegramConfigured(),
-        enabled: isTelegramEnabled(),
-        replyMode: env.TELEGRAM_REPLY_MODE,
-        autoOrder: env.TELEGRAM_AUTO_ORDER,
-        webhookReady: Boolean(env.TELEGRAM_WEBHOOK_SECRET?.trim()),
+        ...config,
+        bot: bot ? { id: bot.id, username: bot.username, firstName: bot.first_name } : null,
+      },
+    })
+  }),
+)
+
+router.patch(
+  '/telegram/settings',
+  requireAuth,
+  requireRole('OWNER'),
+  validate(botSettingsPatchSchema),
+  asyncHandler(async (req, res) => {
+    const config = await updateChannelBotSettings('telegram', req.body, req.auth.user.id)
+    let bot = null
+    if (config.configured) {
+      bot = await getTelegramMe().catch(() => null)
+    }
+
+    res.json({
+      data: {
+        ...config,
         bot: bot ? { id: bot.id, username: bot.username, firstName: bot.first_name } : null,
       },
     })

@@ -14,7 +14,7 @@ import { prisma } from '../prisma.js'
 import { getPublicQrisImageUrl, getQrisMerchantName, loadQrisAsset } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
 import { generateOrderNumber } from '../transactions-service.js'
-import { isWhatsappEnabled, sendWhatsappMessage } from './fonnte.js'
+import { getWhatsappConfig, sendWhatsappMessage } from './fonnte.js'
 import { resolveIntent } from './intent.js'
 import {
   hasPartialOrderData,
@@ -580,6 +580,8 @@ export async function handleInboundMessage(payload) {
 
   if (!inbound) return
 
+  const waConfig = await getWhatsappConfig()
+
   let attachment = null
   if (mediaUrl) {
     attachment = await downloadAttachment({
@@ -615,7 +617,7 @@ export async function handleInboundMessage(payload) {
   // 2) Ekstraksi pesanan dari percakapan (baik saat chat bot maupun chat admin asli)
   let order = proofOrder
   let activeDraft = null
-  if (env.WA_AUTO_ORDER) {
+  if (waConfig.autoOrder) {
     const products = await prisma.product.findMany({
       where: { isActive: true },
       select: { id: true, name: true, price: true },
@@ -677,7 +679,7 @@ export async function handleInboundMessage(payload) {
   }
 
   // Bot nonaktif: pesan tetap tercatat di dashboard, tetapi tidak dibalas.
-  if (!isWhatsappEnabled()) return
+  if (!waConfig.enabled) return
 
   if (await isReplyBurstExceeded(sender)) {
     console.error(
@@ -729,7 +731,7 @@ export async function handleInboundMessage(payload) {
 
   if (!body) {
     reply = ATTACHMENT_REPLY
-  } else if (env.WA_REPLY_MODE === 'ai') {
+  } else if (waConfig.replyMode === 'ai') {
     try {
       const result = await respondToMessage({
         text: body,
@@ -800,7 +802,7 @@ export async function handleInboundMessage(payload) {
     (isOrderNonTunai ? await getQrisMerchantName() : 'RAFFA NAGOK')
 
   // Hanya tempelkan nomor nota jika order benar-benar sudah ada dan tercatat lengkap di database
-  if (order && order.orderNumber && env.WA_REPLY_MODE === 'ai' && isOrderReadyToCreate(order, contactName)) {
+  if (order && order.orderNumber && waConfig.replyMode === 'ai' && isOrderReadyToCreate(order, contactName)) {
     const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
     const trackingUrl = order.accessToken ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}` : null
     let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`

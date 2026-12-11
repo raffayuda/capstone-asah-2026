@@ -102,8 +102,23 @@ const { prisma } = await import('../src/lib/prisma.js')
 
 const app = createApp()
 let ownerAgent
+let originalSetting
 
 before(async () => {
+  originalSetting = await prisma.aiSetting.findUnique({ where: { id: 'ai' } })
+  if (originalSetting) {
+    await prisma.aiSetting.update({
+      where: { id: 'ai' },
+      data: {
+        waBotEnabled: null,
+        waReplyMode: null,
+        waAutoOrder: null,
+        telegramBotEnabled: null,
+        telegramReplyMode: null,
+        telegramAutoOrder: null,
+      },
+    })
+  }
   await prisma.product.upsert({
     where: { id: 'test-galon-19' },
     update: { isActive: true, price: 6000 },
@@ -131,6 +146,11 @@ after(async () => {
   await prisma.customer.deleteMany({ where: { phone: '6281299988877' } })
   await prisma.product.deleteMany({ where: { id: 'test-galon-19' } }).catch(() => {})
   await prisma.user.deleteMany({ where: { email: 'wq-owner@test.local' } })
+  await prisma.aiSetting.deleteMany({ where: { id: 'ai' } })
+  if (originalSetting) {
+    const { id, updatedAt, ...rest } = originalSetting
+    await prisma.aiSetting.create({ data: { id: 'ai', ...rest } })
+  }
   await new Promise((resolve) => mockServer.close(resolve))
 })
 

@@ -190,13 +190,19 @@ model Faq {
 /// dashboard tanpa mengubah kode atau restart server. Baris tunggal id = "ai".
 /// Kunci API TIDAK disimpan di sini; hanya model dan parameter generasi.
 model AiSetting {
-  id           String   @id @default("ai")
-  model        String?
-  temperature  Float?
-  maxTokens    Int?
-  systemPrompt String?
-  updatedAt    DateTime @updatedAt
-  updatedById  String?
+  id                   String   @id @default("ai")
+  model                String?
+  temperature          Float?
+  maxTokens            Int?
+  systemPrompt         String?
+  waBotEnabled         Boolean?
+  waReplyMode          String?
+  waAutoOrder          Boolean?
+  telegramBotEnabled   Boolean?
+  telegramReplyMode    String?
+  telegramAutoOrder    Boolean?
+  updatedAt            DateTime @updatedAt
+  updatedById          String?
 }
 
 model AuditLog {

@@ -2,6 +2,7 @@ import { Inbox, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { WhatsappBotBanner } from '@/components/bot-control-card'
 import { PageHeader } from '@/components/page-header'
 import { Pagination } from '@/components/pagination'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
@@ -97,6 +98,8 @@ export function Pesanan() {
           </Button>
         }
       />
+
+      <WhatsappBotBanner />
 
       <div className="flex flex-wrap gap-1.5">
         {TABS.map((tab) => {

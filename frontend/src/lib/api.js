@@ -201,11 +201,13 @@ export const endpoints = {
   mlOverview: '/ml/overview',
 
   whatsappStatus: '/whatsapp/status',
+  whatsappSettings: '/whatsapp/settings',
   whatsappOrders: '/whatsapp/orders',
   whatsappMessages: '/whatsapp/messages',
   whatsappSend: '/whatsapp/send',
 
   telegramStatus: '/telegram/status',
+  telegramSettings: '/telegram/settings',
   telegramMessages: '/telegram/messages',
   telegramSend: '/telegram/send',
   telegramSetWebhook: '/telegram/set-webhook',

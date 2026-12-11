@@ -107,6 +107,7 @@ const ownerAccount = {
 
 let accounts
 let product
+let originalSetting
 const testPhones = []
 
 async function login(agent, email, password) {
@@ -134,6 +135,20 @@ function phone(tag) {
 }
 
 before(async () => {
+  originalSetting = await prisma.aiSetting.findUnique({ where: { id: 'ai' } })
+  if (originalSetting) {
+    await prisma.aiSetting.update({
+      where: { id: 'ai' },
+      data: {
+        waBotEnabled: null,
+        waReplyMode: null,
+        waAutoOrder: null,
+        telegramBotEnabled: null,
+        telegramReplyMode: null,
+        telegramAutoOrder: null,
+      },
+    })
+  }
   const { createInternalUser } = await import('../src/lib/auth-config.js')
   accounts = { owner: await createInternalUser(ownerAccount) }
 })
@@ -169,6 +184,11 @@ after(async () => {
   await prisma.session.deleteMany({ where: { userId: accounts.owner.id } })
   await prisma.account.deleteMany({ where: { userId: accounts.owner.id } })
   await prisma.user.deleteMany({ where: { id: accounts.owner.id } })
+  await prisma.aiSetting.deleteMany({ where: { id: 'ai' } })
+  if (originalSetting) {
+    const { id, updatedAt, ...rest } = originalSetting
+    await prisma.aiSetting.create({ data: { id: 'ai', ...rest } })
+  }
   await prisma.$disconnect()
   mockServer.close()
 })

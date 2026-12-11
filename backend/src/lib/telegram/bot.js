@@ -24,8 +24,8 @@ import {
 import { buildRuleBasedReply } from '../whatsapp/reply.js'
 import {
   downloadTelegramFileBuffer,
+  getTelegramConfig,
   getTelegramFile,
-  isTelegramEnabled,
   sendTelegramMessage,
   sendTelegramPhoto,
 } from './client.js'
@@ -465,6 +465,8 @@ export async function handleTelegramUpdate(update) {
 
   if (!inbound) return
 
+  const tgConfig = await getTelegramConfig()
+
   // 1) Deteksi bukti pembayaran foto dari pelanggan Telegram
   if (attachment) {
     const proofOrder = await findActiveOrderForProof(customer)
@@ -480,7 +482,7 @@ export async function handleTelegramUpdate(update) {
         data: { orderId: proofOrder.id },
       })
 
-      if (isTelegramEnabled()) {
+      if (tgConfig.enabled) {
         let reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk antrean verifikasi petugas depot. 🙏`
         if (visionAnalysis?.matchStatus === 'BUKAN_STRUK') {
           reply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun sistem mendeteksi foto kemungkinan bukan bukti transfer/QRIS. Jika salah kirim, silakan kirim ulang foto struk transfer yang jelas ya kak agar dapat diverifikasi petugas. 🙏`
@@ -509,7 +511,7 @@ export async function handleTelegramUpdate(update) {
   let activeDraft = null
   let needsPhoneForOrder = false
 
-  if (env.TELEGRAM_AUTO_ORDER && (body || message.contact) && body !== '/start') {
+  if (tgConfig.autoOrder && (body || message.contact) && body !== '/start') {
     const products = await prisma.product.findMany({
       where: { isActive: true },
       select: { id: true, name: true, price: true },
@@ -561,7 +563,7 @@ export async function handleTelegramUpdate(update) {
     }
   }
 
-  if (!isTelegramEnabled()) return
+  if (!tgConfig.enabled) return
 
   let reply
   let replyMarkup
@@ -596,7 +598,7 @@ export async function handleTelegramUpdate(update) {
     }
   } else if (!body) {
     reply = ATTACHMENT_REPLY
-  } else if (env.TELEGRAM_REPLY_MODE === 'ai') {
+  } else if (tgConfig.replyMode === 'ai') {
     try {
       const result = await respondToMessage({
         text: body,
@@ -654,7 +656,7 @@ export async function handleTelegramUpdate(update) {
     qrisAsset?.merchantName ||
     (order?.paymentMethod === 'NON_TUNAI' ? await getQrisMerchantName() : 'RAFFA NAGOK')
 
-  if (order?.orderNumber && (env.TELEGRAM_REPLY_MODE === 'ai' || !reply.includes(order.orderNumber))) {
+  if (order?.orderNumber && (tgConfig.replyMode === 'ai' || !reply.includes(order.orderNumber))) {
     const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
     const trackingUrl = order.accessToken
       ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}`

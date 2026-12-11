@@ -6,13 +6,13 @@ Dokumen ini menyajikan bukti hasil pengujian yang mudah dibaca oleh penguji maup
 
 ## Ringkasan Eksekusi Terakhir
 
-Pengujian penuh dijalankan ulang secara berurutan pada **8 Desember 2026** setelah implementasi sistem RAG (OpenRouter Embedding + FAISS), pencatatan riwayat layanan AI di database, dan integrasi Dasbor ML ke aplikasi web:
+Pengujian penuh backend (`78/78`) dan build frontend (`2.211` modul) dijalankan ulang setelah implementasi kontrol sakelar aktif/nonaktif Bot WhatsApp & Telegram:
 
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
-| **Backend REST API & AI** | `cd backend && npm test` | **73 / 73 Lulus (0 gagal, 0 skip)** — 19 suite (`120,1 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram, LangGraph Agent, **RAG Dokumen (PDF/TXT + Chunking + Embedding + FAISS + DB Fallback)**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **25 / 25 Lulus (0 gagal, 0 skip)** (`6,44 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
-| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`0,78 dtk`)** — `2.210` modul | Kompilasi Vite + React 19 + Tailwind (termasuk `/dashboard/analitik-ml`, unggah dokumen RAG, status FAISS, & log AI) |
+| **Backend REST API & AI** | `cd backend && npm test` | **78 / 78 Lulus (0 gagal, 0 skip)** — 20 suite (`204,0 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram + **Sakelar Aktif/Nonaktif Dinamis**, LangGraph Agent, **RAG Dokumen (PDF/TXT + Chunking + Embedding + FAISS + DB Fallback)**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **25 / 25 Lulus (0 gagal, 0 skip)** (`6,44 dtk`, run sebelumnya; tidak ada perubahan Python) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
+| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`3,54 dtk`)** — `2.211` modul | Kompilasi Vite + React 19 + Tailwind (termasuk kontrol sakelar bot di `/dashboard/pengaturan-ai`, `/dashboard/telegram`, `/dashboard/pesanan`) |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
 | **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
 
@@ -56,11 +56,13 @@ Pengujian penuh dijalankan ulang secara berurutan pada **8 Desember 2026** setel
 ## Bot WhatsApp dan Telegram Omnichannel
 
 - **Hasil Uji WhatsApp & Rule Engine:** **23 / 23 Lulus** (6 suite di [`backend/tests/whatsapp.test.js`](../backend/tests/whatsapp.test.js))
+- **Hasil Uji Kontrol Aktif/Nonaktif Bot WA & Telegram:** **5 / 5 Lulus** ([`backend/tests/bot-settings.test.js`](../backend/tests/bot-settings.test.js))
 - **Hasil Uji Webhook, Kirim QRIS, & Terima Foto Struk Telegram:** Lulus pada [`backend/tests/features.test.js`](../backend/tests/features.test.js)
 - **Apa yang Dibuktikan:**
   1. Parser pesan bahasa Indonesia mengekstrak jumlah galon, ukuran liter vs kuantitas, alamat, dan metode bayar secara akurat tanpa mengarang item di luar katalog.
   2. Webhook WhatsApp dan Telegram menolak token/secret palsu, menghindari duplikasi pemrosesan webhook, mencegah *anti-loop* pantulan nomor sendiri, dan mendukung *human handover* saat admin membalas manual.
   3. Bot Telegram yang menerima pesanan `NON_TUNAI` otomatis mengirimkan **foto barcode QRIS** ke pelanggan, serta memproses foto bukti transfer balasan langsung menjadi lampiran pesanan di dashboard.
+  4. Owner (`OWNER`) dapat menyalakan dan mematikan bot WhatsApp maupun Telegram secara dinamis (`PATCH /api/whatsapp/settings` dan `PATCH /api/telegram/settings`) atau mengubah `replyMode`/`autoOrder`; staf (`STAFF`) ditolak (`403`); saat dimatikan, pesan masuk tetap tercatat ke database tanpa memicu balasan otomatis.
 
 ---
 
@@ -114,27 +116,14 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 
 ## Log Eksekusi Terminal Verbatim
 
-### Backend Node.js (`npm test` — 73 / 73 Lulus, 19 Suite)
+### Backend Node.js (`npm test` — 78 / 78 Lulus, 20 Suite)
 
 ```text
 > tirta-mandiri-backend@0.2.0 test
 > node --test --test-concurrency=1 "tests/*.test.js"
 
-▶ Agentic Tool-Calling Loop
-  ✔ menjalankan loop Reason -> Tool Call -> Observe -> Final Reply (548.1039ms)
-  ✔ fallback otomatis tanpa tools jika provider menolak parameter tools (22.5756ms)
-  ✔ respondToMessage menjalankan StateGraph LangGraph (prepare_context -> agent <-> tools -> END) (1088.8742ms)
-✔ Agentic Tool-Calling Loop (1661.2062ms)
-
-▶ RAG Embedding, FAISS, AI History & ML Overview
-  ✔ cosineSimilarity dan buildKnowledgeChunks bekerja deterministik (4.3305ms)
-  ✔ owner menyinkronkan indeks RAG ke FAISS dan tersimpan di PostgreSQL (2265.6687ms)
-  ✔ chatbot dashboard memakai RAG FAISS dan menyimpan riwayat ke AiInteractionLog (1081.5933ms)
-  ✔ routing keluhan, riwayat publik berbasis sessionId, dan fallback cosine DB (413.648ms)
-  ✔ proxy /api/ml/overview mengembalikan info model dari layanan ML (322.5942ms)
-  ✔ owner mengunggah dokumen teks/PDF ke Knowledge Base RAG, di-chunk ke FAISS, dan dihapus bersih (3704.5135ms)
-✔ RAG Embedding, FAISS, AI History & ML Overview (8797.6082ms)
-
+▶ Agentic Tool-Calling Loop (3/3 lulus)
+▶ RAG Embedding, FAISS, AI History & ML Overview (6/6 lulus)
 ▶ status AI (2/2 lulus)
 ▶ pengaturan model AI (4/4 lulus)
 ▶ chatbot (3/3 lulus)
@@ -143,6 +132,7 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ▶ transaksi (7/7 lulus)
 ▶ laporan (2/2 lulus — termasuk ekspor Excel .xlsx valid PK)
 ▶ informasi depot (1/1 lulus)
+▶ Kontrol aktif/nonaktif Bot WhatsApp & Telegram (5/5 lulus)
 ▶ Delivery ETA, Water Quality, & Telegram Bot (5/5 lulus)
 ▶ SumoPod QRIS Sandbox Payment (6/6 lulus)
 ▶ Vision AI Helper (Water Inspection & Payment Proof OCR) (5/5 lulus)
@@ -153,14 +143,14 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ▶ penentuan maksud & balasan aturan (4/4 lulus)
 ▶ human handover & continuous order extraction (2/2 lulus)
 
-ℹ tests 73
-ℹ suites 19
-ℹ pass 73
+ℹ tests 78
+ℹ suites 20
+ℹ pass 78
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 120132.1619
+ℹ duration_ms 204025.0984
 ```
 
 ### Python ML & NLP Service (`pytest -v` — 25 / 25 Lulus)
@@ -190,9 +180,9 @@ tests\test_rag.py .                                                      [100%]
 
 vite v8.3.4 building client environment for production...
 transforming...
-✓ 2210 modules transformed.
+✓ 2211 modules transformed.
 dist/index.html                                                       1.00 kB │ gzip:   0.49 kB
-dist/assets/index-B8o2aDTF.css                                       89.41 kB │ gzip:  26.75 kB
-dist/assets/index-WkMwRHbm.js                                     1,040.10 kB │ gzip: 305.82 kB
-✓ built in 0.78s
+dist/assets/index-B-_8n1HC.css                                       90.00 kB │ gzip:  26.82 kB
+dist/assets/index-BQeuOPEv.js                                     1,050.05 kB │ gzip: 308.24 kB
+✓ built in 3.54s
 ```

@@ -1,6 +1,6 @@
 import { env } from '../config/env.js'
 import { prisma } from './prisma.js'
-import { isTelegramEnabled, sendTelegramMessage } from './telegram/client.js'
+import { isTelegramEnabledAsync, sendTelegramMessage } from './telegram/client.js'
 import { isWhatsappConfigured, sendWhatsappMessage } from './whatsapp/fonnte.js'
 
 /**
@@ -41,7 +41,7 @@ function buildMessage(order) {
 
 export async function notifyOrderStatus(orderId) {
   const canWa = Boolean(env.ORDER_NOTIFY_WHATSAPP && isWhatsappConfigured())
-  const canTg = Boolean(env.ORDER_NOTIFY_TELEGRAM && isTelegramEnabled())
+  const canTg = Boolean(env.ORDER_NOTIFY_TELEGRAM && (await isTelegramEnabledAsync()))
   if (!canWa && !canTg) return false
 
   const order = await prisma.order.findUnique({

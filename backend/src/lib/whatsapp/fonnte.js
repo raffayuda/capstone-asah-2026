@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import { env } from '../../config/env.js'
+import { getBotSettings } from '../bot-settings.js'
 import { ApiError } from '../errors.js'
 
 /**
@@ -21,6 +22,14 @@ export function isWhatsappConfigured() {
 /** Bot hanya aktif bila token tersedia DAN pemilik mengaktifkannya. */
 export function isWhatsappEnabled() {
   return isWhatsappConfigured() && env.WA_BOT_ENABLED
+}
+
+export async function getWhatsappConfig() {
+  return (await getBotSettings()).whatsapp
+}
+
+export async function isWhatsappEnabledAsync() {
+  return (await getWhatsappConfig()).enabled
 }
 
 export async function sendWhatsappMessage({

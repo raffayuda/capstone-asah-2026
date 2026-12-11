@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import { env } from '../../config/env.js'
+import { getBotSettings } from '../bot-settings.js'
 import { ApiError } from '../errors.js'
 
 export function isTelegramConfigured() {
@@ -9,6 +10,14 @@ export function isTelegramConfigured() {
 
 export function isTelegramEnabled() {
   return isTelegramConfigured() && env.TELEGRAM_BOT_ENABLED
+}
+
+export async function getTelegramConfig() {
+  return (await getBotSettings()).telegram
+}
+
+export async function isTelegramEnabledAsync() {
+  return (await getTelegramConfig()).enabled
 }
 
 function apiBase() {
