@@ -98,7 +98,8 @@ export function KualitasAir() {
   const [facingMode, setFacingMode] = useState('environment')
   const [cameraError, setCameraError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [servicingId, setServicingId] = useState(null)
+  const [servicingKey, setServicingKey] = useState(null)
+  const [recentService, setRecentService] = useState(null)
 
   const videoRef = useRef(null)
   const streamRef = useRef(null)
@@ -288,17 +289,29 @@ export function KualitasAir() {
   }
 
   async function handleFilterService(filterId, action) {
-    setServicingId(filterId)
+    setServicingKey(`${filterId}:${action}`)
     try {
-      await api.post(`${endpoints.waterQualityFilters}/${filterId}/service`, { action })
+      const response = await api.post(`${endpoints.waterQualityFilters}/${filterId}/service`, {
+        action,
+      })
+      const updated = response?.data
+      setRecentService({
+        filterId,
+        action,
+        at:
+          (action === 'REPLACE' ? updated?.lastReplacedAt : updated?.lastBackwashAt) ||
+          new Date().toISOString(),
+      })
       toast.success(
-        action === 'REPLACE' ? 'Penggantian filter berhasil dicatat' : 'Backwash filter dicatat',
+        action === 'REPLACE'
+          ? 'Penggantian filter dicatat — beban liter di-reset ke 0 L.'
+          : 'Waktu backwash filter berhasil dicatat.',
       )
-      overview.reload()
+      await overview.reload()
     } catch (error) {
       toast.error(error?.message || 'Gagal memperbarui status filter')
     } finally {
-      setServicingId(null)
+      setServicingKey(null)
     }
   }
 
@@ -655,70 +668,103 @@ export function KualitasAir() {
                   </CardTitle>
                   <CardDescription>
                     Beban liter dihitung otomatis dari transaksi selesai sejak filter terakhir diganti.
+                    Backwash mencatat waktu bilas rutin; Ganti Filter mereset beban kembali ke 0 L.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {filters.map((filter) => (
-                    <div
-                      key={filter.id}
-                      className="space-y-2 rounded-xl border border-slate-200 p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">{filter.name}</p>
-                          <p className="text-xs text-slate-500">
-                            {FilterTypeLabel(filter.filterType)} · Kapasitas{' '}
-                            {formatNumber(filter.capacityLiters)} L
-                          </p>
+                  {filters.map((filter) => {
+                    const isBusyFilter = servicingKey?.startsWith(`${filter.id}:`)
+                    const justServiced = recentService?.filterId === filter.id ? recentService : null
+                    return (
+                      <div
+                        key={filter.id}
+                        className="space-y-2.5 rounded-xl border border-slate-200 p-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">{filter.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {FilterTypeLabel(filter.filterType)} · Kapasitas{' '}
+                              {formatNumber(filter.capacityLiters)} L
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isBusyFilter}
+                              loading={servicingKey === `${filter.id}:BACKWASH`}
+                              onClick={() => handleFilterService(filter.id, 'BACKWASH')}
+                            >
+                              <Wrench className="size-3.5" aria-hidden="true" />
+                              Backwash
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isBusyFilter}
+                              loading={servicingKey === `${filter.id}:REPLACE`}
+                              onClick={() => handleFilterService(filter.id, 'REPLACE')}
+                            >
+                              <RefreshCw className="size-3.5" aria-hidden="true" />
+                              Ganti Filter
+                            </Button>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={servicingId === filter.id}
-                            onClick={() => handleFilterService(filter.id, 'BACKWASH')}
-                          >
-                            <Wrench className="size-3.5" aria-hidden="true" />
-                            Backwash
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={servicingId === filter.id}
-                            onClick={() => handleFilterService(filter.id, 'REPLACE')}
-                          >
-                            Ganti Filter
-                          </Button>
+
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={cn(
+                              'h-full rounded-full transition-all',
+                              filter.usagePercent >= 95
+                                ? 'bg-red-500'
+                                : filter.usagePercent >= 80
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-500',
+                            )}
+                            style={{ width: `${Math.min(100, filter.usagePercent)}%` }}
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-500">
+                          <span>
+                            Terpakai: {formatNumber(filter.litersUsed)} L ({filter.usagePercent}%)
+                          </span>
+                          <span>
+                            Sisa: {formatNumber(filter.remainingLiters)} L
+                            {filter.estimatedDaysRemaining !== null
+                              ? ` (±${filter.estimatedDaysRemaining} hari)`
+                              : ''}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                          <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            <span>
+                              Terakhir backwash:{' '}
+                              <strong className="font-medium text-slate-900">
+                                {filter.lastBackwashAt ? formatDateTime(filter.lastBackwashAt) : 'Belum pernah'}
+                              </strong>
+                            </span>
+                            <span>
+                              Terakhir diganti:{' '}
+                              <strong className="font-medium text-slate-900">
+                                {filter.lastReplacedAt ? formatDateTime(filter.lastReplacedAt) : '-'}
+                              </strong>
+                            </span>
+                          </div>
+                          {justServiced ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                              <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                              {justServiced.action === 'REPLACE'
+                                ? 'Filter diganti (0 L)'
+                                : 'Backwash tercatat'}
+                            </span>
+                          ) : null}
                         </div>
                       </div>
-
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-all',
-                            filter.usagePercent >= 95
-                              ? 'bg-red-500'
-                              : filter.usagePercent >= 80
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500',
-                          )}
-                          style={{ width: `${Math.min(100, filter.usagePercent)}%` }}
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-500">
-                        <span>
-                          Terpakai: {formatNumber(filter.litersUsed)} L ({filter.usagePercent}%)
-                        </span>
-                        <span>
-                          Sisa: {formatNumber(filter.remainingLiters)} L
-                          {filter.estimatedDaysRemaining !== null
-                            ? ` (±${filter.estimatedDaysRemaining} hari)`
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </CardContent>
               </Card>
             </div>
