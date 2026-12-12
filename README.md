@@ -29,15 +29,19 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
   2. **Water Potability Tabular** (`Random Forest` seimbang kelas + `20` fitur turunan: **ROC-AUC `68,13%`**, **Macro-F1 `62,81%`**, Accuracy **`65,70%`**, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
   3. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi berbobot `RobustScaler 0.10` + **`Logistic Regression`** via seleksi *cross-dataset* `Kaggle ↔ Roboflow`: **Mean Cross ROC-AUC `97,85%`**, **Mean Cross Macro-F1 `81,53%`**, **Mean Cross Accuracy `82,84%`**, **Acc Toples → Alami `91,80%`**, Acc Test Internal **`98,63%`**; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
 
+![Arsitektur Sistem Ekosistem 3 Repositori Tirta Mandiri](assets/readme/00-arsitektur-sistem.png)
+
 ---
 
 ## Panduan Alur Penggunaan Aplikasi (*Application Usage Guideline*)
 
-Panduan di bawah berfokus pada **alur operasional utama dari pemesanan pelanggan hingga transaksi selesai tercatat di pembukuan depot**:
+Panduan di bawah merangkum **3 alur fitur utama aplikasi** secara berurutan: **(A) Pemesanan & Verifikasi Transaksi**, **(B) Prediksi Kualitas Air ML & Visual**, dan **(C) Pengelolaan Pengetahuan RAG & Chatbot Asisten**.
 
-### 1. Pelanggan Membuat Pesanan (Bot Telegram / WhatsApp atau Web Publik)
+### A. Alur Pemesanan, Pembayaran QRIS & Verifikasi Transaksi
+
+#### 1. Pelanggan Membuat Pesanan (Bot Telegram / WhatsApp atau Web Publik)
 Pelanggan dapat memesan langsung **tanpa login** melalui:
-- **Bot Telegram / Bot WhatsApp:** Ketik pesan ingin memesan galon, lalu isi **5 data pesanan** yang diminta bot:
+- **Bot Telegram / Bot WhatsApp:** Ketik niat memesan galon, lalu isi **5 data pesanan** yang diminta bot:
   1. **Atas nama** pemesan
   2. **Jumlah & ukuran galon** (`6` liter atau `19` liter)
   3. **Metode penerimaan:** *Diambil di depot* atau *Diantar* (sertakan alamat lengkap)
@@ -45,33 +49,68 @@ Pelanggan dapat memesan langsung **tanpa login** melalui:
   5. **Nomor HP / WhatsApp aktif** yang bisa dihubungi *(di Telegram juga tersedia tombol **Bagikan Nomor HP / WhatsApp**)*
   > *Contoh pesan cepat di Telegram/WhatsApp:*
   > `1. Raffa` · `2. 6` · `3. Antar (alamat: Jl. Sudirman)` · `4. Non tunai` · `5. 08889623663`
-- **Web Publik (`/pesan`):** Pilih produk, isi nama, nomor WhatsApp, metode antar/ambil, dan metode pembayaran, lalu kirim pesanan.
+- **Web Publik (`/pesan`):** Pilih layanan, isi nama, nomor WhatsApp, metode penerimaan, dan metode pembayaran, lalu kirim pesanan.
 
-Begitu data lengkap, sistem otomatis membuat **nomor pesanan** (mis. `#ORD-20261212-O8G6LX`) dengan status **`BARU`**, menghitung subtotal & ongkos kirim di server, dan mengirimkan **tautan Lacak Pesanan** (`/pesanan/<NOMOR_PESANAN>?token=...`).
+Begitu data lengkap, sistem otomatis menerbitkan **nomor pesanan** (mis. `#ORD-20261212-O8G6LX`) berstatus **`BARU`**, menghitung subtotal + ongkos kirim di server, dan mengirim **barcode QRIS Statis Depot** serta tautan lacak pesanan.
+
+<p align="center">
+  <img src="assets/readme/01-telegram-order-qris.jpg" alt="Pemesanan 5 poin lewat Bot Telegram dan pengiriman barcode QRIS" width="480" />
+</p>
+
+#### 2. Pembayaran QRIS, Upload Bukti Transfer & Lacak Status (`/pesanan/:orderNumber`)
+- Pelanggan memindai **QRIS Statis** lewat *m-banking* / *e-wallet*, lalu **mengirim foto bukti transfer langsung ke chat Bot Telegram/WhatsApp** (atau mengunggahnya melalui halaman Lacak Pesanan).
+- Status pembayaran otomatis berubah menjadi **`MENUNGGU VERIFIKASI`**, foto bukti tersimpan permanen di **Prisma Postgres** (`OrderPaymentProof`), dan pelanggan dapat memantau progresnya *real-time*.
+
+![Halaman Lacak Pesanan Publik Menunggu Verifikasi & QRIS](assets/readme/02-lacak-pesanan-qris.jpg)
+
+#### 3. Verifikasi Pembayaran & Penyelesaian Order oleh Admin (`/dashboard/pesanan`)
+1. Masuk sebagai **Owner** atau **Staff** di tombol **Login**, lalu buka menu **Pesanan**.
+2. Pilih pesanan yang masuk untuk melihat rincian layanan, ongkir, kontak pelanggan, log **Percakapan Telegram / WhatsApp**, serta foto bukti transfer pada panel **Pembayaran**.
+3. Klik **`Pindai bukti dengan Vision AI`** (opsional) untuk mengecek kecocokan nominal struk, lalu klik **`Verifikasi`** (atau **`Tolak`** bila tidak valid).
+4. Konfirmasi & proses pesanan hingga status selesai.
+
+![Detail Pesanan & Bukti Transfer di Dashboard Admin](assets/readme/03-dashboard-pesanan-verifikasi.png)
+
+#### 4. Transaksi Tercatat Otomatis (`SELESAI` & `LUNAS`)
+- Saat pesanan diselesaikan, sistem **otomatis menerbitkan kode transaksi** (mis. `#TRX-20261212-ZXYUNH`) ke menu **Transaksi** dan **Laporan** (tersedia ekspor Excel `.xlsx` 3 worksheet).
+- Halaman **Lacak Pesanan** pelanggan langsung menampilkan status **`SELESAI`** & **`LUNAS`**, riwayat lengkap perjalanan pesanan, serta tombol cepat **Pesan lagi** dan **Langganan rutin**.
+
+![Halaman Lacak Pesanan Setelah Selesai dan Lunas](assets/readme/04-lacak-pesanan-selesai.png)
 
 ---
 
-### 2. Pembayaran QRIS & Pengiriman Bukti Transfer
-- Jika pelanggan memilih **Non-Tunai**:
-  - Bot Telegram/WhatsApp langsung mengirimkan **foto QRIS Statis Depot** (beserta nama A/N merchant) dan tautan halaman status pesanan.
-  - Pelanggan memindai QRIS lewat *m-banking* / *e-wallet*, lalu **mengirim foto bukti transfer langsung ke chat Bot Telegram/WhatsApp** atau mengunggahnya di halaman **Lacak Pesanan**.
-- Status pembayaran otomatis berubah menjadi **`MENUNGGU VERIFIKASI`**, foto bukti tersimpan persisten di database PostgreSQL (`OrderPaymentProof`), dan progres langsung terlihat di halaman **Lacak Pesanan**.
+### B. Alur Prediksi & Pemeriksaan Kualitas Air (`/dashboard/kualitas-air`)
+
+1. Buka panel dashboard lalu pilih menu **Kualitas Air & Filter**.
+2. Pada kartu **Catat Pemeriksaan Air**, isi parameter ukur alat (**`pH`**, **`TDS (ppm)`**, serta **`NTU (opsional)`**) dan/atau unggah foto sampel air lewat **`Pilih File`** maupun **`Ambil Foto Kamera`**.
+3. Tambahkan **Catatan petugas** jika diperlukan, lalu klik **`Analisis & Simpan Pemeriksaan`**.
+4. Backend meneruskan input ke layanan **FastAPI ML (`/predict-water-quality`)**:
+   - Data angka dievaluasi oleh model **Random Forest** + aturan standar Permenkes (`pH 6,5–8,5`, `TDS < 200 ppm`).
+   - Foto sampel air dievaluasi oleh **MobileNetV3-Small ONNX + Logistic Regression** (`CLEAN` / `DIRTY` / `UNCERTAIN`) serta disaring **Vision AI** untuk menolak foto yang bukan sampel air/filter (`Bukan Sampel Air`).
+5. Status risiko (**`AMAN`** / **`WASPADA`** / **`PERLU TINDAKAN`**), rekomendasi teknis, serta **Riwayat Pemeriksaan Kualitas Air** langsung tampil di dashboard.
+
+![Halaman Pemeriksaan Kualitas Air & Inspeksi Visual ML](assets/readme/05-kualitas-air-ml.png)
+
+> Untuk melihat perbandingan metrik ketiga model ML (*Intent NLP*, *Water Tabular*, *Water Vision*) serta menguji coba foto air secara interaktif, buka menu **Dasbor ML (Streamlit)** (`/dashboard/analitik-ml`):
+
+![Dasbor Evaluasi Model Machine Learning Streamlit](assets/readme/07-streamlit-water-vision.png)
 
 ---
 
-### 3. Verifikasi & Penyelesaian Pesanan oleh Kasir / Owner (`/dashboard`)
-1. Masuk sebagai **Owner** atau **Staff** melalui tombol **Login** di web, lalu buka menu **Pesanan**.
-2. Pilih pesanan yang masuk untuk memeriksa rincian item, ongkir, data pelanggan (nama & nomor HP/WA), riwayat percakapan Telegram/WhatsApp, serta foto bukti transfer.
-3. Pada panel **Pembayaran**, klik **`Pindai bukti dengan Vision AI`** (opsional) untuk membaca kecocokan nominal struk, lalu klik **`Verifikasi`** (atau **`Tolak`** jika bukti tidak valid).
-4. Konfirmasi & proses pesanan hingga status berubah menjadi **`SELESAI`** dan **`LUNAS`**.
-5. Setelah diselesaikan, sistem **otomatis menerbitkan kode transaksi** (mis. `#TRX-20261212-ZXYUNH`) yang masuk ke menu **Transaksi** dan **Laporan** (siap diunduh ke Excel `.xlsx`), sementara halaman **Lacak Pesanan** milik pelanggan ikut terbarui *real-time* (lengkap dengan opsi **Pesan lagi** dan **Langganan rutin**).
+### C. Alur Penggunaan Knowledge Base RAG & Chatbot Asisten (`/dashboard/chatbot`)
 
----
+1. Buka panel dashboard lalu pilih menu **Asisten Depot** (halaman **Asisten Depot & Knowledge Base RAG**).
+2. **Menambahkan Dokumen Pengetahuan (`Owner`):**
+   - Pada panel kanan **Dokumen Knowledge Base**, pilih mode **`Unggah File`** (`.pdf`, `.txt`, `.md`, `.csv`, `.json` maks. `3 MB`) atau **`Input Teks`**.
+   - Isi **Judul Dokumen** (mis. *SOP Garansi & Pengiriman Galon*, promo, atau hasil uji lab), lalu klik **`Simpan & Indeks ke RAG`**.
+   - Backend otomatis memecah dokumen menjadi potongan teks (*chunk*), menghasilkan vektor *embedding* OpenRouter (`nvidia/nemotron-3.5-embed-1b:free`), lalu menyimpannya di PostgreSQL dan mengindeksnya ke **Vector DB FAISS (`IndexFlatIP`)**.
+   - Gunakan tombol **`Sinkronkan`** pada kartu **Status RAG & Vector DB** bila ingin menyegarkan ulang seluruh indeks vektor dari database ke FastAPI FAISS.
+3. **Menguji & Memantau Chatbot:**
+   - Uji pertanyaan langsung pada panel kiri **Percakapan Asisten** (maupun dari halaman publik `/chatbot`, **Bot Telegram**, atau **Bot WhatsApp** dalam mode **`AI Generatif + Knowledge RAG`**).
+   - Agen **LangGraph** akan mengambil konteks resmi database depot ditambah *chunk* dokumen RAG yang paling relevan, dan tetap menolak sopan pertanyaan di luar konteks depot air minum.
+   - Audit riwayat respons beserta sumber RAG/tool di tab **`Riwayat Gen AI`**, atur model LLM di **Pengaturan Model AI** (`/dashboard/pengaturan-ai`), serta hidup-matikan balasan bot lewat sakelar **ON/OFF** di menu **Bot Telegram** / **Pengaturan Model AI**.
 
-### 4. Kontrol Pendukung Utama di Panel Operasional
-- **Asisten AI & Pengetahuan RAG (`/dashboard/pengaturan-ai`):** Mengatur model LLM OpenRouter, unggah dokumen SOP/FAQ (`.pdf`/`.txt`) ke indeks **FAISS**, dan memantau log percakapan.
-- **Sakelar Bot Telegram & WhatsApp (`ON / OFF`):** Pemilik dapat menyalakan atau mematikan bot serta memilih mode **`rules`** (deterministik gratis) atau **`ai`** (**LangGraph**) kapan saja dari menu **Bot Telegram** / **Asisten Depot**.
-- **Pemeriksaan Kualitas Air & Analitik ML (`/dashboard/kualitas-air` & `/dashboard/analitik-ml`):** Mencatat pengecekan pH/TDS (**Random Forest**), inspeksi foto air (**MobileNetV3-Small ONNX + Logistic Regression**), dan meninjau performa ke-3 model ML via dasbor Streamlit.
+![Halaman Asisten Depot & Knowledge Base RAG FAISS](assets/readme/06-asisten-rag-faiss.png)
 
 ---
 
