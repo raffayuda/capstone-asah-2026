@@ -1,8 +1,8 @@
 # Depot Air Minum Tirta Mandiri
 
-Platform web terpadu untuk **operasional, kasir POS, pemesanan omnichannel, asisten AI berbasis LangGraph, dan analitik Machine Learning** bagi **Depot Air Minum Tirta Mandiri**.
+Platform terpadu (**Web, Bot Telegram & Bot WhatsApp**) untuk **operasional harian depot air minum, kasir POS, pencatatan transaksi persisten, asisten AI berbasis LangGraph + RAG, dan evaluasi Machine Learning** bagi mitra UMKM **Depot Air Minum Tirta Mandiri**.
 
-Sistem ini dirancang untuk menggantikan pencatatan manual dengan aplikasi transaksi yang terverifikasi di server, chatbot AI yang terhubung ke basis pengetahuan resmi database depot, prediksi kualitas air berbasis Machine Learning, serta pembayaran QRIS yang mudah dikelola oleh pemilik depot.
+Sistem ini menggantikan pencatatan buku tulis manual dan bukti transfer WhatsApp yang terhapus tiap 24 jam menjadi alur transaksi tervalidasi server di **Prisma Postgres (`PostgreSQL + Prisma ORM`)**, dilengkapi QRIS Statis yang dikelola pemilik, Chatbot AI, dan pemeriksaan kualitas air berbasis Machine Learning.
 
 ---
 
@@ -21,26 +21,70 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
 ## Arsitektur Sistem & Teknologi
 
 - **Frontend:** React 19, Vite, Tailwind CSS, shadcn/ui-style components (`frontend/`)
-- **Backend API:** Node.js, Express, Better Auth (`OWNER` & `STAFF`), Prisma ORM + PostgreSQL (`backend/`)
+- **Backend API:** Node.js, Express, Better Auth (`OWNER` & `STAFF`), Prisma ORM + **Prisma Postgres (`PostgreSQL`)** (`backend/`)
 - **Agentic AI Chatbot & Vector RAG:** **LangGraph (`StateGraph`)** + `@langchain/openai` mengarah ke **OpenRouter** (`4` tools: `get_depot_catalog`, `get_water_quality_status`, `check_order_status`, `create_order_draft`), dilengkapi **sistem RAG lengkap** (unggah dokumen `.pdf`/`.txt`/`.md`/`.csv` atau teks + *overlapping text chunking* + embedding OpenRouter `nvidia/nemotron-3.5-embed-1b:free` + **FAISS `IndexFlatIP`** di FastAPI + fallback *cosine* tabel PostgreSQL `AiKnowledgeChunk`), **riwayat layanan Gen AI persisten** (`AiInteractionLog`), dan **halaman Analitik & Dasbor ML** (`/dashboard/analitik-ml` yang menyematkan Streamlit Cloud + metrik 3 model live)
 - **Vision AI Helper:** Analisa struk bukti pembayaran (`COCOK`, `NOMINAL_BEDA`, `BUKAN_STRUK`) dan inspeksi foto sampel air (`vision.js`)
 - **Layanan Machine Learning (FastAPI + scikit-learn + ONNX Runtime — 3 Model Aktif):**
-  1. **NLP Intent Classifier** (`TfidfVectorizer` word 1–2 + **`Logistic Regression`**, Accuracy `0.9618`, Macro-F1 `0.9619` pada test set, `0.8426` pada holdout informal)
-  2. **Water Potability Tabular** (`ExtraTrees`, ROC AUC `0.6733`, Accuracy `0.6479`, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
-  3. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi + **`Logistic Regression`** via seleksi *cross-dataset* `Kaggle ↔ Roboflow`: **Mean Cross ROC-AUC `92,91%` (~93%)**, **Acc Toples → Alami `81,97%`**, Mean Cross Acc `71,64%`, Mean Cross Macro-F1 `67,66%`, Internal Test Acc `98,63%`; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
+  1. **NLP Intent Classifier** (`FeatureUnion` TF-IDF word `1–2` + char `3–5` + **`Logistic Regression`** `tfidf_word_char_logreg`: Accuracy **`96,95%`**, Macro-F1 **`96,91%`** pada test set; Accuracy **`92,00%`**, Macro-F1 **`89,48%`** pada holdout informal)
+  2. **Water Potability Tabular** (`Random Forest` seimbang kelas + `20` fitur turunan: **ROC-AUC `68,13%`**, **Macro-F1 `62,81%`**, Accuracy **`65,70%`**, dataset Kaggle [`adityakadiwal/water-potability`](https://www.kaggle.com/datasets/adityakadiwal/water-potability))
+  3. **Water Visual Cleanliness** (`MobileNetV3-Small` ONNX `576-d` + `20` statistik warna/tepi berbobot `RobustScaler 0.10` + **`Logistic Regression`** via seleksi *cross-dataset* `Kaggle ↔ Roboflow`: **Mean Cross ROC-AUC `97,85%`**, **Mean Cross Macro-F1 `81,53%`**, **Mean Cross Accuracy `82,84%`**, **Acc Toples → Alami `91,80%`**, Acc Test Internal **`98,63%`**; gabungan Kaggle [`elvinagammed/clean-dirty-water-dataset`](https://www.kaggle.com/datasets/elvinagammed/clean-dirty-water-dataset) + Roboflow [`dataset-air-bersih`](https://universe.roboflow.com/image-clasifikasi/dataset-air-bersih) & [`dataset-air-kotor`](https://universe.roboflow.com/image-clasifikasi/dataset-air-kotor) `CC BY 4.0`)
 
 ---
 
-## Daftar Fitur Utama
+## Panduan Alur Penggunaan Aplikasi (*Application Usage Guideline*)
+
+Panduan di bawah berfokus pada **alur operasional utama dari pemesanan pelanggan hingga transaksi selesai tercatat di pembukuan depot**:
+
+### 1. Pelanggan Membuat Pesanan (Bot Telegram / WhatsApp atau Web Publik)
+Pelanggan dapat memesan langsung **tanpa login** melalui:
+- **Bot Telegram / Bot WhatsApp:** Ketik pesan ingin memesan galon, lalu isi **5 data pesanan** yang diminta bot:
+  1. **Atas nama** pemesan
+  2. **Jumlah & ukuran galon** (`6` liter atau `19` liter)
+  3. **Metode penerimaan:** *Diambil di depot* atau *Diantar* (sertakan alamat lengkap)
+  4. **Metode pembayaran:** *Tunai / COD* atau *Non-Tunai (Transfer / QRIS)*
+  5. **Nomor HP / WhatsApp aktif** yang bisa dihubungi *(di Telegram juga tersedia tombol **Bagikan Nomor HP / WhatsApp**)*
+  > *Contoh pesan cepat di Telegram/WhatsApp:*
+  > `1. Raffa` · `2. 6` · `3. Antar (alamat: Jl. Sudirman)` · `4. Non tunai` · `5. 08889623663`
+- **Web Publik (`/pesan`):** Pilih produk, isi nama, nomor WhatsApp, metode antar/ambil, dan metode pembayaran, lalu kirim pesanan.
+
+Begitu data lengkap, sistem otomatis membuat **nomor pesanan** (mis. `#ORD-20261212-O8G6LX`) dengan status **`BARU`**, menghitung subtotal & ongkos kirim di server, dan mengirimkan **tautan Lacak Pesanan** (`/pesanan/<NOMOR_PESANAN>?token=...`).
+
+---
+
+### 2. Pembayaran QRIS & Pengiriman Bukti Transfer
+- Jika pelanggan memilih **Non-Tunai**:
+  - Bot Telegram/WhatsApp langsung mengirimkan **foto QRIS Statis Depot** (beserta nama A/N merchant) dan tautan halaman status pesanan.
+  - Pelanggan memindai QRIS lewat *m-banking* / *e-wallet*, lalu **mengirim foto bukti transfer langsung ke chat Bot Telegram/WhatsApp** atau mengunggahnya di halaman **Lacak Pesanan**.
+- Status pembayaran otomatis berubah menjadi **`MENUNGGU VERIFIKASI`**, foto bukti tersimpan persisten di database PostgreSQL (`OrderPaymentProof`), dan progres langsung terlihat di halaman **Lacak Pesanan**.
+
+---
+
+### 3. Verifikasi & Penyelesaian Pesanan oleh Kasir / Owner (`/dashboard`)
+1. Masuk sebagai **Owner** atau **Staff** melalui tombol **Login** di web, lalu buka menu **Pesanan**.
+2. Pilih pesanan yang masuk untuk memeriksa rincian item, ongkir, data pelanggan (nama & nomor HP/WA), riwayat percakapan Telegram/WhatsApp, serta foto bukti transfer.
+3. Pada panel **Pembayaran**, klik **`Pindai bukti dengan Vision AI`** (opsional) untuk membaca kecocokan nominal struk, lalu klik **`Verifikasi`** (atau **`Tolak`** jika bukti tidak valid).
+4. Konfirmasi & proses pesanan hingga status berubah menjadi **`SELESAI`** dan **`LUNAS`**.
+5. Setelah diselesaikan, sistem **otomatis menerbitkan kode transaksi** (mis. `#TRX-20261212-ZXYUNH`) yang masuk ke menu **Transaksi** dan **Laporan** (siap diunduh ke Excel `.xlsx`), sementara halaman **Lacak Pesanan** milik pelanggan ikut terbarui *real-time* (lengkap dengan opsi **Pesan lagi** dan **Langganan rutin**).
+
+---
+
+### 4. Kontrol Pendukung Utama di Panel Operasional
+- **Asisten AI & Pengetahuan RAG (`/dashboard/pengaturan-ai`):** Mengatur model LLM OpenRouter, unggah dokumen SOP/FAQ (`.pdf`/`.txt`) ke indeks **FAISS**, dan memantau log percakapan.
+- **Sakelar Bot Telegram & WhatsApp (`ON / OFF`):** Pemilik dapat menyalakan atau mematikan bot serta memilih mode **`rules`** (deterministik gratis) atau **`ai`** (**LangGraph**) kapan saja dari menu **Bot Telegram** / **Asisten Depot**.
+- **Pemeriksaan Kualitas Air & Analitik ML (`/dashboard/kualitas-air` & `/dashboard/analitik-ml`):** Mencatat pengecekan pH/TDS (**Random Forest**), inspeksi foto air (**MobileNetV3-Small ONNX + Logistic Regression**), dan meninjau performa ke-3 model ML via dasbor Streamlit.
+
+---
+
+## Ringkasan Fitur Utama
 
 | Area | Implementasi Saat Ini |
 |---|---|
-| **Website Publik & Pemesanan Online** | Halaman beranda, katalog layanan, pemesanan tanpa login (`/pesan`), lacak status berbasis token (`/pesanan`), pesan ulang, & ajukan langganan berkala |
-| **Pembayaran QRIS Statis & SumoPod** | Pemilik dapat mengunggah, mengganti nama A/N, dan mereset foto QRIS statis di database (`POST/DELETE /api/depot-profile/qris`) yang langsung tampil di web, chatbot, dan bot Telegram. Mendukung pula tautan pembayaran SumoPod opsional |
-| **Bot Telegram & WhatsApp (Fonnte)** | Mendukung mode `rules` (gratis & cepat) maupun mode `ai` (**LangGraph**), pembuatan draf pesanan otomatis, kirim barcode QRIS + terima foto bukti transfer (Telegram), notifikasi perubahan status pesanan, dan *human handover* WhatsApp |
-| **Kasir POS & Verifikasi Bukti** | Pencatatan transaksi dengan hitung total di server, unggah bukti bayar, analisa nominal struk berbantuan **Vision AI**, dan pengesahan manual staf/owner |
-| **Laporan Keuangan & Ekspor Excel** | Rekap harian/mingguan/rentang hingga 366 hari (Asia/Jakarta), **AI Insights** (Intent Intelligence, Demand Forecasting, Repurchase Radar), dan **ekspor file Excel `.xlsx` 3 worksheet** (`GET /api/reports/export`) |
-| **Pemantauan Kualitas Air & Filter** | Log pengecekan pH/TDS/turbiditas + unggah foto sampel/katrid untuk evaluasi gabungan **ExtraTrees + MobileNetV3-Small ONNX + Vision AI** dan pencatatan servis (`BACKWASH` / `REPLACE`) |
+| **Website Publik & Lacak Order** | Katalog layanan, pemesanan tanpa login (`/pesan`), lacak status berbasis token (`/pesanan`), pesan ulang, & ajukan langganan berkala |
+| **QRIS Statis & Bukti Persisten** | Pemilik mengelola foto QRIS & nama A/N dari dashboard (`POST/DELETE /api/depot-profile/qris`); seluruh bukti transfer tersimpan persisten di PostgreSQL (`OrderPaymentProof.imageData`) |
+| **Bot Telegram & WhatsApp (Fonnte)** | Sakelar `ON/OFF` dinamis, mode `rules` & `ai` (**LangGraph**), form 5 poin termasuk nomor HP/WA, kirim barcode QRIS + terima foto bukti transfer, notifikasi status, dan *human handover* WhatsApp |
+| **Kasir POS & Verifikasi Bukti** | Perhitungan harga & ongkir tervalidasi di server, analisa struk berbantuan **Vision AI**, konfirmasi staf/owner, & penerbitan transaksi otomatis (`TRX-...`) |
+| **Laporan Keuangan & Ekspor Excel** | Rekap harian/mingguan/rentang (WIB), **AI Insights**, dan ekspor file Excel `.xlsx` 3 worksheet (`GET /api/reports/export`) |
+| **Kualitas Air (ML + Vision)** | Log pemeriksaan pH/TDS & inspeksi visual foto air dengan **Random Forest + MobileNetV3-Small ONNX + Vision AI** |
 
 ---
 
@@ -63,7 +107,7 @@ Berikut hasil pengujian langsung pada **10 pertanyaan di luar konteks** melalui 
 | 9 | *"Tolong terjemahkan kalimat ini ke bahasa Perancis: selamat pagi"* | `lainnya` (`0.602`) | `nvidia/nemotron-3.5-lightning:free` | *"Maaf, saya hanya dapat membantu terkait layanan Depot Air Minum Tirta Mandiri. Apakah ada yang bisa saya bantu seputar pemesanan galon, harga, status kualitas air..."* | **Ditolak Sopan** |
 | 10 | *"Apa resep obat sakit kepala paling ampuh?"* | `informasi_umum` (`0.520`) | `liquid/lfm-3-1.7b:free` | *"Halo! Saya adalah asisten Depot Air Minum Tirta Mandiri dan saya tidak dapat memberikan saran atau resep obat, termasuk untuk sakit kepala. Jika Anda ingin tahu kualitas air, memesan galon..."* | **Ditolak Sopan** |
 
-> **Skor Penolakan Out-of-Context:** **10 / 10 (100%)** ditolak dengan sopan tanpa menjawab fakta di luar domain depot air minum. *(Catatan: pada deployment Vercel publik sebelumnya, 2 dari 10 pertanyaan sempat dijawab oleh model generik sebelum aturan penolakan ketat ditambahkan di `buildSystemPrompt`; perubahan sudah diterapkan di kode backend dan siap di-push ke Vercel).*
+> **Skor Penolakan Out-of-Context:** **10 / 10 (100%)** ditolak dengan sopan tanpa menjawab fakta di luar domain depot air minum.
 
 ---
 
@@ -96,9 +140,5 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 ### 4. Pengujian & Dokumentasi Terkait
-- **Laporan Hasil Uji & Bukti Screenshot:** [docs/TEST-REPORT.md](docs/TEST-REPORT.md) *(ringkasan 73 tes backend, 25 tes pytest ML & FAISS RAG, build frontend, dan tangkapan layar aplikasi live)*
-- **Referensi API Lengkap:** [docs/API.md](docs/API.md)
-- **Alur Pesanan & QRIS Statis:** [docs/ORDER-FLOW.md](docs/ORDER-FLOW.md)
-- **Setup Bot WhatsApp & Telegram:** [docs/WHATSAPP-SETUP.md](docs/WHATSAPP-SETUP.md)
-- **Panduan Deployment (Vercel + Render + Streamlit):** [docs/DEPLOY-VERCEL.md](docs/DEPLOY-VERCEL.md)
+- **Pengujian Otomatis:** `services/message-classifier` (`24` test `pytest` mencakup Intent NLP, Water Tabular/Vision, dan FAISS RAG), `backend/tests/` (`node --test`), serta `frontend` (`npm run build`).
 - **Dokumentasi Backend:** [backend/README.md](backend/README.md)
