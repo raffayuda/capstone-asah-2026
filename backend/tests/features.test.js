@@ -9,6 +9,7 @@ process.env.TELEGRAM_BOT_ENABLED = 'true'
 process.env.TELEGRAM_WEBHOOK_SECRET = 'tg_secret_test_abc'
 process.env.TELEGRAM_REPLY_MODE = 'rules'
 process.env.TELEGRAM_AUTO_ORDER = 'true'
+process.env.OPENROUTER_API_KEY = 'test_openrouter_key_features'
 
 const ONE_PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -17,6 +18,7 @@ const ONE_PIXEL_PNG = Buffer.from(
 
 const tgRequests = []
 let mlRequests = []
+let mockVisionContent = null
 
 const mockServer = http.createServer(async (req, res) => {
   const chunks = []
@@ -72,6 +74,22 @@ const mockServer = http.createServer(async (req, res) => {
     return
   }
 
+  if (req.url.endsWith('/chat/completions')) {
+    if (!mockVisionContent) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        model: 'mock/vision-features',
+        choices: [{ message: { role: 'assistant', content: mockVisionContent } }],
+      }),
+    )
+    return
+  }
+
   res.writeHead(404)
   res.end()
 })
@@ -80,6 +98,7 @@ await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
 const port = mockServer.address().port
 process.env.TELEGRAM_API_URL = `http://127.0.0.1:${port}`
 process.env.ML_SERVICE_URL = `http://127.0.0.1:${port}`
+process.env.OPENROUTER_BASE_URL = `http://127.0.0.1:${port}`
 
 const { default: request } = await import('supertest')
 const { createApp } = await import('../src/app.js')
@@ -128,6 +147,7 @@ before(async () => {
 
 after(async () => {
   await prisma.waterQualityCheck.deleteMany({ where: { notes: 'test_check_auto' } })
+  await prisma.aiInteractionLog.deleteMany({ where: { channel: 'VISION_OCR', model: 'mock/vision-features' } }).catch(() => {})
   await prisma.telegramMessage.deleteMany({ where: { chatId: { in: ['888111222', '777222333'] } } })
   await prisma.orderItem.deleteMany({ where: { order: { customerPhone: { in: ['6281299988877', '6281355566677'] } } } })
   await prisma.order.deleteMany({ where: { customerPhone: { in: ['6281299988877', '6281355566677'] } } })
@@ -328,6 +348,56 @@ describe('Water Quality & Telegram Bot', () => {
     })
     assert.ok(sitiOrder, 'Pesanan Telegram dari input nomor HP teks harus tercatat')
     assert.equal(sitiOrder.items[0].quantity, 2)
+
+    // 8. Siti mengirim foto bukan bukti transfer (selfie/acak) -> Vision AI menandai BUKAN_STRUK di Telegram DAN Dashboard + Web Pelanggan
+    mockVisionContent = JSON.stringify({
+      isPaymentReceipt: false,
+      detectedAmount: null,
+      recipientName: null,
+      channel: null,
+      statusText: null,
+      summary: 'Foto menampilkan wajah/bukan struk transfer.',
+    })
+    await prisma.order.update({
+      where: { id: sitiOrder.id },
+      data: { paymentMethod: 'NON_TUNAI', paymentStatus: 'MENUNGGU_PEMBAYARAN' },
+    })
+    tgRequests.length = 0
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90008,
+        message: {
+          message_id: 3,
+          chat: { id: 777222333, type: 'private' },
+          from: { id: 777222333, first_name: 'Siti', username: 'siti_tg', is_bot: false },
+          photo: [{ file_id: 'file_not_receipt', width: 200, height: 200 }],
+          caption: 'Ini fotonya',
+        },
+      })
+      .expect(200)
+    mockVisionContent = null
+
+    const tgWarnReply = tgRequests.find((r) => r.url.endsWith('/sendMessage'))
+    assert.match(tgWarnReply?.body || '', /bukan bukti transfer\/QRIS/i)
+
+    const summaryRes = await ownerAgent.get('/api/orders/summary').expect(200)
+    assert.ok(summaryRes.body.data.flaggedProof >= 1, 'flaggedProof di ringkasan dashboard harus mencatat bukti tidak sesuai')
+
+    const listRes = await ownerAgent.get('/api/orders').query({ search: sitiOrder.orderNumber }).expect(200)
+    const listedOrder = listRes.body.data.items.find((row) => row.id === sitiOrder.id)
+    assert.match(listedOrder?.proof?.note || '', /BUKAN STRUK/)
+
+    const detailRes = await ownerAgent.get(`/api/orders/${sitiOrder.id}`).expect(200)
+    const uploadEvent = detailRes.body.data.events.find((ev) => ev.status === 'BUKTI_DIUPLOAD')
+    assert.match(uploadEvent?.note || '', /BUKAN STRUK/)
+
+    const pubRes = await request(app)
+      .get(`/api/public/orders/${sitiOrder.orderNumber}`)
+      .query({ token: detailRes.body.data.accessToken || sitiOrder.accessToken })
+      .expect(200)
+    assert.match(pubRes.body.data.proof?.note || '', /BUKAN STRUK/)
   })
 
   test('Water quality overview, upload foto + pH + TDS, dan catat backwash filter', async () => {

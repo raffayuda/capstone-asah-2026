@@ -19,6 +19,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { ErrorState, LoadingState } from '@/components/state-blocks'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   FulfillmentBadge,
   OrderSourceBadge,
@@ -47,7 +48,7 @@ import {
 import { useAuth } from '@/context/auth-context'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, mediaUrl } from '@/lib/api'
-import { PAYMENT_METHODS, orderStatusLabel } from '@/lib/constants'
+import { PAYMENT_METHODS, getProofVisionWarning, orderStatusLabel } from '@/lib/constants'
 import { formatDateTime, formatRupiah } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -244,6 +245,13 @@ export function PesananDetail() {
   const locked = Boolean(order.convertedTransactionId) || order.status === 'DIBATALKAN'
   const needsProofDecision =
     isOwner && order.proof && order.proof.verificationStatus === 'UNVERIFIED'
+  const proofWarning = getProofVisionWarning(order.proof)
+  const hasFlaggedProof =
+    !locked &&
+    order.proof &&
+    (order.proof.verificationStatus === 'REJECTED' ||
+      proofWarning?.kind === 'BUKAN_STRUK' ||
+      proofWarning?.kind === 'NOMINAL_BEDA')
   const deliveryFee = order.deliveryFee ?? 0
   const subtotal = order.subtotal ?? (order.totalAmount ?? 0) - deliveryFee
 
@@ -323,6 +331,28 @@ export function PesananDetail() {
           </div>
         </div>
       </div>
+
+      {hasFlaggedProof ? (
+        <Alert
+          variant={
+            order.proof?.verificationStatus === 'REJECTED' || proofWarning?.kind === 'BUKAN_STRUK'
+              ? 'destructive'
+              : 'warning'
+          }
+        >
+          <AlertTitle>
+            {order.proof?.verificationStatus === 'REJECTED'
+              ? 'Bukti pembayaran sebelumnya telah ditolak'
+              : `Peringatan Vision AI: ${proofWarning?.title}`}
+          </AlertTitle>
+          <AlertDescription>
+            <p>{order.proof?.note}</p>
+            <p className="mt-1 font-medium">
+              Minta pelanggan mengirim ulang foto bukti transfer yang valid atau tolak bukti pada panel Pembayaran di kanan.
+            </p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[1.15fr_.85fr]">
         <div className="space-y-6">
@@ -686,12 +716,28 @@ export function PesananDetail() {
                 <div className="space-y-2 border-t border-line pt-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="label-mono text-[9px] text-muted">Bukti transfer</p>
-                    <span className="text-[11px] text-muted">
+                    <span
+                      className={cn(
+                        'text-[11px] font-medium',
+                        order.proof.verificationStatus === 'VERIFIED'
+                          ? 'text-emerald-700'
+                          : order.proof.verificationStatus === 'REJECTED' ||
+                              proofWarning?.kind === 'BUKAN_STRUK'
+                            ? 'text-red-700'
+                            : proofWarning?.kind === 'NOMINAL_BEDA'
+                              ? 'text-amber-700'
+                              : 'text-muted',
+                      )}
+                    >
                       {order.proof.verificationStatus === 'VERIFIED'
                         ? 'Terverifikasi'
                         : order.proof.verificationStatus === 'REJECTED'
                           ? 'Ditolak'
-                          : 'Menunggu'}
+                          : proofWarning?.kind === 'BUKAN_STRUK'
+                            ? 'Tidak sesuai (Bukan struk)'
+                            : proofWarning?.kind === 'NOMINAL_BEDA'
+                              ? 'Perlu cek (Nominal beda)'
+                              : 'Menunggu'}
                     </span>
                   </div>
 
@@ -713,11 +759,13 @@ export function PesananDetail() {
                     <div
                       className={cn(
                         'border px-3 py-2 text-[11px] leading-5',
-                        order.proof.note.includes('COCOK')
+                        proofWarning?.kind === 'COCOK'
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                          : order.proof.note.includes('BUKAN STRUK') || order.proof.note.includes('NOMINAL BEDA')
-                            ? 'border-amber-200 bg-amber-50 text-amber-900'
-                            : 'border-line bg-paper text-muted',
+                          : proofWarning?.kind === 'BUKAN_STRUK'
+                            ? 'border-red-300 bg-red-50 text-red-900'
+                            : proofWarning?.kind === 'NOMINAL_BEDA'
+                              ? 'border-amber-200 bg-amber-50 text-amber-900'
+                              : 'border-line bg-paper text-muted',
                       )}
                     >
                       <span className="inline-flex items-center gap-1 font-medium">

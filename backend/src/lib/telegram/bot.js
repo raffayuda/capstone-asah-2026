@@ -467,6 +467,8 @@ export async function handleTelegramUpdate(update) {
         let reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk antrean verifikasi petugas depot. 🙏`
         if (visionAnalysis?.matchStatus === 'BUKAN_STRUK') {
           reply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun sistem mendeteksi foto kemungkinan bukan bukti transfer/QRIS. Jika salah kirim, silakan kirim ulang foto struk transfer yang jelas ya kak agar dapat diverifikasi petugas. 🙏`
+        } else if (visionAnalysis?.matchStatus === 'NOMINAL_BEDA' && visionAnalysis?.detectedAmount) {
+          reply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun nominal yang terbaca (${formatRupiah(visionAnalysis.detectedAmount)}) tampak berbeda dengan total pesanan. Petugas akan mengecek manual, atau silakan kirim ulang bukti jika salah kirim. 🙏`
         } else if (visionAnalysis?.detectedAmount) {
           reply = `Terima kasih! Bukti pembayaran untuk pesanan #${proofOrder.orderNumber} telah kami terima (Vision AI terbaca ${formatRupiah(visionAnalysis.detectedAmount)}) dan masuk antrean verifikasi petugas depot. 🙏`
         }

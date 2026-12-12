@@ -100,7 +100,7 @@ export const orderDetailInclude = {
 
 const orderListInclude = {
   items: { select: { id: true, productNameSnapshot: true, quantity: true, subtotal: true } },
-  proof: { select: { verificationStatus: true } },
+  proof: { select: { verificationStatus: true, note: true } },
   convertedTransaction: { select: { id: true, transactionNumber: true } },
 }
 
@@ -659,6 +659,22 @@ export async function analyzeAndAnnotateOrderProof({ orderId }) {
     where: { orderId },
     data: { note: analysis.noteText },
   })
+
+  if (analysis.matchStatus === 'BUKAN_STRUK' || analysis.matchStatus === 'NOMINAL_BEDA') {
+    const latestUploadEvent = await prisma.orderEvent.findFirst({
+      where: { orderId, status: 'BUKTI_DIUPLOAD' },
+      orderBy: { createdAt: 'desc' },
+    })
+    if (latestUploadEvent && !String(latestUploadEvent.note ?? '').includes('[Vision AI')) {
+      const prefix = latestUploadEvent.note ? `${latestUploadEvent.note} · ` : ''
+      await prisma.orderEvent
+        .update({
+          where: { id: latestUploadEvent.id },
+          data: { note: `${prefix}${analysis.noteText}`.slice(0, 300) },
+        })
+        .catch(() => {})
+    }
+  }
 
   return analysis
 }

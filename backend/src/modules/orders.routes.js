@@ -7,6 +7,7 @@ import { asyncHandler } from '../lib/http.js'
 import { resolveOrderProofBuffer, sendImageBuffer } from '../lib/media-helper.js'
 import { notifyOrderStatus } from '../lib/order-notify.js'
 import {
+  ORDER_STATUS,
   ORDER_STATUS_VALUES,
   PROOF_VERIFICATION,
 } from '../lib/order-status.js'
@@ -93,11 +94,25 @@ router.get(
     const startOfToday = new Date()
     startOfToday.setHours(0, 0, 0, 0)
 
-    const [counts, todayOrders, waitingProof, subscriptionDue] = await Promise.all([
+    const [counts, todayOrders, waitingProof, flaggedProof, subscriptionDue] = await Promise.all([
       prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
       prisma.order.count({ where: { createdAt: { gte: startOfToday } } }),
       prisma.order.count({
         where: { proof: { is: { verificationStatus: PROOF_VERIFICATION.UNVERIFIED } } },
+      }),
+      prisma.order.count({
+        where: {
+          status: { notIn: [ORDER_STATUS.SELESAI, ORDER_STATUS.DIBATALKAN] },
+          proof: {
+            is: {
+              verificationStatus: PROOF_VERIFICATION.UNVERIFIED,
+              OR: [
+                { note: { contains: 'BUKAN STRUK' } },
+                { note: { contains: 'NOMINAL BEDA' } },
+              ],
+            },
+          },
+        },
       }),
       prisma.subscription.count({
         where: { isActive: true, nextRunAt: { lte: new Date() } },
@@ -109,6 +124,7 @@ router.get(
         counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
         todayOrders,
         waitingProof,
+        flaggedProof,
         subscriptionDue,
       },
     })

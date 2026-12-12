@@ -121,3 +121,44 @@ export function fulfillmentLabel(value) {
 export function orderSourceLabel(value) {
   return ORDER_SOURCES.find((item) => item.value === value)?.label ?? value
 }
+
+/**
+ * Klasifikasikan catatan hasil pemindaian Vision AI pada bukti transfer order
+ * agar seluruh tampilan dashboard maupun web pelanggan konsisten memberi peringatan.
+ */
+export function getProofVisionWarning(proof) {
+  const note = String(proof?.note ?? '').trim()
+  if (!note) return null
+
+  if (/BUKAN STRUK/i.test(note)) {
+    return {
+      kind: 'BUKAN_STRUK',
+      variant: 'destructive',
+      shortLabel: 'Bukti bukan struk pembayaran',
+      title: 'Bukti pembayaran tidak sesuai (Bukan Struk)',
+      note,
+    }
+  }
+
+  if (/NOMINAL BEDA/i.test(note)) {
+    return {
+      kind: 'NOMINAL_BEDA',
+      variant: 'warning',
+      shortLabel: 'Nominal bukti berbeda dari tagihan',
+      title: 'Nominal pada bukti transfer tidak sesuai tagihan',
+      note,
+    }
+  }
+
+  if (/COCOK/i.test(note)) {
+    return {
+      kind: 'COCOK',
+      variant: 'success',
+      shortLabel: 'Nominal struk cocok',
+      title: 'Hasil Vision AI: Nominal cocok',
+      note,
+    }
+  }
+
+  return null
+}

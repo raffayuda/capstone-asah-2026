@@ -6,6 +6,7 @@ import { WhatsappBotBanner } from '@/components/bot-control-card'
 import { PageHeader } from '@/components/page-header'
 import { Pagination } from '@/components/pagination'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   FulfillmentBadge,
   OrderSourceBadge,
@@ -32,7 +33,7 @@ import {
 } from '@/components/ui/table'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, pickItems } from '@/lib/api'
-import { ORDER_SOURCES } from '@/lib/constants'
+import { ORDER_SOURCES, getProofVisionWarning } from '@/lib/constants'
 import { formatDateTime, formatRupiah } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -70,9 +71,15 @@ export function Pesanan() {
     [page, status, source, search],
   )
 
+  const summary = useApiResource(
+    ({ signal }) => api.get(endpoints.ordersSummary, { signal }),
+    [],
+  )
+
   const items = pickItems(orders.data) ?? []
   const meta = orders.data?.data?.meta ?? { total: 0, pageSize: PAGE_SIZE, page: 1 }
   const counts = orders.data?.data?.counts ?? {}
+  const flaggedProofCount = summary.data?.data?.flaggedProof ?? 0
   const totalAll = Object.values(counts).reduce((sum, value) => sum + value, 0)
 
   function handleSearch(event) {
@@ -92,7 +99,14 @@ export function Pesanan() {
         title="Pesanan"
         description="Satu antrean untuk pesanan web, WhatsApp, dan langganan. Selesaikan pesanan untuk membuat transaksi."
         actions={
-          <Button variant="outline" size="sm" onClick={orders.reload}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              orders.reload()
+              summary.reload()
+            }}
+          >
             <RefreshCw aria-hidden="true" />
             Muat ulang
           </Button>
@@ -100,6 +114,17 @@ export function Pesanan() {
       />
 
       <WhatsappBotBanner />
+
+      {flaggedProofCount > 0 ? (
+        <Alert variant="destructive">
+          <AlertTitle>
+            Ada {flaggedProofCount} bukti pembayaran tidak sesuai yang perlu segera diperiksa
+          </AlertTitle>
+          <AlertDescription>
+            Vision AI mendeteksi foto yang diunggah pelanggan bukan struk pembayaran atau nominalnya tidak sesuai tagihan. Buka pesanan bertanda peringatan merah/kuning untuk menolak atau meminta bukti ulang.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className="flex flex-wrap gap-1.5">
         {TABS.map((tab) => {
@@ -233,14 +258,46 @@ export function Pesanan() {
                           {order.customerName || 'Tanpa nama'}
                         </p>
                         <p className="text-[11.5px] text-muted">{order.customerPhone}</p>
-                        {order.proof &&
-                        order.proof.verificationStatus === 'UNVERIFIED' &&
-                        order.status !== 'SELESAI' &&
-                        order.status !== 'DIBATALKAN' ? (
-                          <p className="mt-1 text-[10.5px] font-medium text-amber-700">
-                            Bukti bayar perlu dicek
-                          </p>
-                        ) : null}
+                        {(() => {
+                          if (!order.proof || order.status === 'SELESAI' || order.status === 'DIBATALKAN') {
+                            return null
+                          }
+                          const warning = getProofVisionWarning(order.proof)
+                          if (order.proof.verificationStatus === 'REJECTED') {
+                            return (
+                              <p className="mt-1 text-[10.5px] font-semibold text-red-600">
+                                ✕ Bukti pembayaran ditolak
+                              </p>
+                            )
+                          }
+                          if (order.proof.verificationStatus !== 'UNVERIFIED') return null
+                          if (warning?.kind === 'BUKAN_STRUK') {
+                            return (
+                              <p className="mt-1 text-[10.5px] font-semibold text-red-600">
+                                ⚠ {warning.shortLabel}
+                              </p>
+                            )
+                          }
+                          if (warning?.kind === 'NOMINAL_BEDA') {
+                            return (
+                              <p className="mt-1 text-[10.5px] font-medium text-amber-700">
+                                ⚠ {warning.shortLabel}
+                              </p>
+                            )
+                          }
+                          if (warning?.kind === 'COCOK') {
+                            return (
+                              <p className="mt-1 text-[10.5px] font-medium text-emerald-700">
+                                ✓ Struk cocok · perlu verifikasi
+                              </p>
+                            )
+                          }
+                          return (
+                            <p className="mt-1 text-[10.5px] font-medium text-amber-700">
+                              Bukti bayar perlu dicek
+                            </p>
+                          )
+                        })()}
                       </TableCell>
 
                       <TableCell className="hidden lg:table-cell">

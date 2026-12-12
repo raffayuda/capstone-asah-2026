@@ -718,6 +718,8 @@ export async function handleInboundMessage(payload) {
     let proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
     if (proofVision?.matchStatus === 'BUKAN_STRUK') {
       proofReply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun sistem mendeteksi foto tersebut kemungkinan bukan struk transfer/QRIS. Jika salah kirim, silakan kirim ulang foto bukti transfer yang jelas ya kak. 🙏`
+    } else if (proofVision?.matchStatus === 'NOMINAL_BEDA' && proofVision?.detectedAmount) {
+      proofReply = `Foto sudah kami terima untuk pesanan #${proofOrder.orderNumber}, namun nominal yang terbaca (${formatRupiah(proofVision.detectedAmount)}) tampak berbeda dengan total pesanan. Petugas akan mengecek manual, atau silakan kirim ulang bukti jika salah kirim. 🙏`
     } else if (proofVision?.detectedAmount) {
       proofReply = `Terima kasih! Bukti transfer untuk pesanan #${proofOrder.orderNumber} telah kami terima (Vision AI terbaca ${formatRupiah(proofVision.detectedAmount)}) dan masuk ke sistem untuk diverifikasi petugas depot. 🙏`
     }

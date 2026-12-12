@@ -14,6 +14,7 @@ import {
   TransactionStatusBadge,
 } from '@/components/status-badges'
 import { AsyncBoundary, EmptyState } from '@/components/state-blocks'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -76,8 +77,14 @@ export function Dashboard() {
     }),
   )
 
+  const orderSummary = useApiResource(({ signal }) =>
+    api.get(endpoints.ordersSummary, { signal }),
+  )
+
   const data = summary.data?.data ?? null
   const recentTransactions = recent.data?.data?.items ?? []
+  const flaggedProofCount = orderSummary.data?.data?.flaggedProof ?? 0
+  const waitingProofCount = orderSummary.data?.data?.waitingProof ?? 0
 
   return (
     <div className="space-y-6">
@@ -90,6 +97,40 @@ export function Dashboard() {
           </Button>
         }
       />
+
+      {flaggedProofCount > 0 ? (
+        <Alert variant="destructive">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <AlertTitle>
+                Peringatan: {flaggedProofCount} bukti pembayaran tidak sesuai terdeteksi Vision AI
+              </AlertTitle>
+              <AlertDescription>
+                Foto yang diunggah pelanggan terdeteksi bukan struk pembayaran atau nominalnya tidak cocok. Segera periksa antrean pesanan.
+              </AlertDescription>
+            </div>
+            <Button asChild variant="outline" size="sm" className="shrink-0 bg-white">
+              <Link to="/dashboard/pesanan">Periksa Pesanan</Link>
+            </Button>
+          </div>
+        </Alert>
+      ) : waitingProofCount > 0 ? (
+        <Alert variant="warning">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <AlertTitle>
+                {waitingProofCount} pesanan menunggu verifikasi bukti pembayaran
+              </AlertTitle>
+              <AlertDescription>
+                Periksa bukti transfer atau QRIS yang masuk agar pesanan bisa segera diproses.
+              </AlertDescription>
+            </div>
+            <Button asChild variant="outline" size="sm" className="shrink-0 bg-white">
+              <Link to="/dashboard/pesanan">Buka Pesanan</Link>
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
 
       <AsyncBoundary
         loading={summary.loading}

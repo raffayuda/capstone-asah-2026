@@ -20,6 +20,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { ErrorState, LoadingState } from '@/components/state-blocks'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   FulfillmentBadge,
   OrderStatusBadge,
@@ -29,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { useApiResource } from '@/hooks/useApiResource'
 import { api, endpoints, mediaUrl } from '@/lib/api'
+import { getProofVisionWarning } from '@/lib/constants'
 import { formatDateTime, formatRupiah } from '@/lib/format'
 import { fadeUp } from '@/lib/motion'
 import { readStoredToken, rememberOrder } from '@/lib/order-storage'
@@ -137,12 +139,11 @@ export function PesananStatus() {
 
   const order = orderResource.data?.data ?? null
   const depot = profile.data?.data ?? null
-  const qrisEnabled = orderConfig.data?.data?.qrisEnabled ?? false
   const qrisMerchantName = orderConfig.data?.data?.qrisMerchantName || 'RAFFA NAGOK'
   const qrisVersion = orderConfig.data?.data?.qrisVersion
   const qrisSrc = `${mediaUrl(endpoints.publicQris)}${qrisVersion ? `?v=${qrisVersion}` : ''}`
-  const pendingPayment = order?.payments?.find((payment) => payment.status === 'PENDING') ?? null
   const paymentSettled = order?.paymentStatus === 'LUNAS'
+  const proofWarning = getProofVisionWarning(order?.proof)
 
   // Setelah kembali dari halaman pembayaran, webhook mungkin belum sampai.
   // Lakukan beberapa kali penyegaran agar status berubah tanpa reload manual.
@@ -192,25 +193,6 @@ export function PesananStatus() {
     )
   }
 
-  async function handlePay() {
-    setBusyAction('pay')
-    try {
-      const response = await api.post(
-        `${endpoints.publicOrders}/${orderNumber}/pay`,
-        undefined,
-        { params: { token } },
-      )
-
-      const url = response?.data?.paymentUrl
-      if (!url) throw new Error('Tautan pembayaran tidak diterima dari server.')
-
-      window.location.assign(url)
-    } catch (caught) {
-      toast.error(caught?.message || 'Gagal membuat pembayaran QRIS.')
-      setBusyAction('')
-    }
-  }
-
   async function handleProof(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -231,10 +213,21 @@ export function PesananStatus() {
     try {
       const formData = new FormData()
       formData.append('proof', file)
-      await api.upload(`${endpoints.publicOrders}/${orderNumber}/proof`, formData, {
+      const uploadRes = await api.upload(`${endpoints.publicOrders}/${orderNumber}/proof`, formData, {
         params: { token },
       })
-      toast.success('Bukti pembayaran terkirim. Menunggu verifikasi depot.')
+      const uploadWarning = getProofVisionWarning(uploadRes?.data?.proof)
+      if (uploadWarning?.kind === 'BUKAN_STRUK') {
+        toast.warning(
+          'Foto terdeteksi bukan bukti transfer/QRIS. Silakan unggah ulang foto struk pembayaran yang benar.',
+        )
+      } else if (uploadWarning?.kind === 'NOMINAL_BEDA') {
+        toast.warning(
+          'Nominal pada bukti transfer tampak berbeda dari total pesanan. Mohon periksa kembali.',
+        )
+      } else {
+        toast.success('Bukti pembayaran terkirim. Menunggu verifikasi depot.')
+      }
       await orderResource.reload()
     } catch (caught) {
       toast.error(caught?.message || 'Gagal mengunggah bukti pembayaran.')
@@ -598,9 +591,33 @@ export function PesananStatus() {
                                 <ArrowUpRight className="size-3" aria-hidden="true" />
                               </a>
                             ) : null}
-                            {order.proof.verificationStatus === 'REJECTED' && order.proof.note ? (
-                              <p className="mt-2 text-[11px] leading-5 text-red-700">
-                                Catatan depot: {order.proof.note}
+                            {order.proof.verificationStatus === 'REJECTED' ? (
+                              <Alert variant="destructive" className="mt-2">
+                                <AlertTitle>Bukti pembayaran ditolak depot</AlertTitle>
+                                <AlertDescription>
+                                  {order.proof.note || 'Silakan unggah ulang foto bukti transfer yang jelas dan sesuai nominal tagihan.'}
+                                </AlertDescription>
+                              </Alert>
+                            ) : proofWarning?.kind === 'BUKAN_STRUK' ? (
+                              <Alert variant="destructive" className="mt-2">
+                                <AlertTitle>Foto terdeteksi bukan bukti pembayaran</AlertTitle>
+                                <AlertDescription>
+                                  <p>{proofWarning.note}</p>
+                                  <p className="mt-1 font-medium">
+                                    Silakan tekan tombol &quot;Ganti bukti&quot; di bawah untuk mengunggah foto struk transfer atau QRIS yang benar.
+                                  </p>
+                                </AlertDescription>
+                              </Alert>
+                            ) : proofWarning?.kind === 'NOMINAL_BEDA' ? (
+                              <Alert variant="warning" className="mt-2">
+                                <AlertTitle>Nominal bukti tampak berbeda dari tagihan</AlertTitle>
+                                <AlertDescription>
+                                  {proofWarning.note}
+                                </AlertDescription>
+                              </Alert>
+                            ) : proofWarning?.kind === 'COCOK' ? (
+                              <p className="mt-2 text-[11px] leading-5 text-emerald-700">
+                                {proofWarning.note}
                               </p>
                             ) : null}
                           </div>
