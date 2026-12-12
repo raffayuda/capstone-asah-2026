@@ -244,8 +244,38 @@ describe('penguraian pesan menjadi draf', () => {
     assert.equal(draft.paymentMethod, 'NON_TUNAI')
   })
 
-  test('balasan rule-based tidak mengulang pertanyaan 1-4 bila data parsial sudah ada', () => {
-    const reply = buildRuleBasedReply({
+  test('mengekstrak nomor HP/WA dari pesan bernomor maupun label teks tanpa salah baca angka jalan/ukuran', () => {
+    const draft = parseOrderDraft({
+      message: '1. Budi\n2. 2 galon 19L\n3. Jl. Merpati No. 19\n4. Tunai\n5. 0812-3456-7890',
+      products: [{ id: 'real-galon-19', name: 'Galon 19 Liter', price: 6000 }],
+    })
+
+    assert.equal(draft.customerName, 'Budi')
+    assert.equal(draft.customerPhone, '6281234567890')
+    assert.equal(draft.items[0].quantity, 2)
+    assert.match(draft.address, /Jl\. Merpati No\. 19/)
+
+    const noPhoneDraft = parseOrderDraft({
+      message: 'pesan 2 galon 19L antar ke Jl. Anggrek No. 12',
+      products: [{ id: 'real-galon-19', name: 'Galon 19 Liter', price: 6000 }],
+    })
+    assert.equal(noPhoneDraft.customerPhone, null)
+  })
+
+  test('balasan rule-based menanyakan 5 poin termasuk nomor HP pada WhatsApp & Telegram', () => {
+    for (const channel of ['WHATSAPP', 'TELEGRAM']) {
+      const freshReply = buildRuleBasedReply({
+        intent: 'pemesanan',
+        profile: null,
+        products: [{ id: 'p1', name: 'Galon 19 Liter', price: 6000 }],
+        order: null,
+        draft: null,
+        channel,
+      })
+      assert.match(freshReply, /5\.\s*Nomor HP \/ WhatsApp aktif yang bisa dihubungi\?/i)
+    }
+
+    const partialReply = buildRuleBasedReply({
       intent: 'pemesanan',
       profile: null,
       products: [{ id: 'p1', name: 'Galon 19 Liter', price: 6000 }],
@@ -260,9 +290,28 @@ describe('penguraian pesan menjadi draf', () => {
       channel: 'TELEGRAM',
     })
 
-    assert.match(reply, /kak Raffa/i)
-    assert.match(reply, /Jalan Sudirman/i)
-    assert.doesNotMatch(reply, /1\. Atas nama siapa/i)
+    assert.match(partialReply, /kak Raffa/i)
+    assert.match(partialReply, /Jalan Sudirman/i)
+    assert.match(partialReply, /Nomor HP \/ WhatsApp aktif yang bisa dihubungi\?/i)
+    assert.doesNotMatch(partialReply, /1\. Atas nama siapa/i)
+
+    const partialWithPhoneReply = buildRuleBasedReply({
+      intent: 'pemesanan',
+      profile: null,
+      products: [{ id: 'p1', name: 'Galon 19 Liter', price: 6000 }],
+      order: null,
+      draft: {
+        customerName: 'Raffa',
+        customerPhone: '6281234567890',
+        items: [],
+        fulfillmentType: 'DELIVERY',
+        address: 'Jalan Sudirman',
+        paymentMethod: 'NON_TUNAI',
+      },
+      channel: 'WHATSAPP',
+    })
+    assert.match(partialWithPhoneReply, /No\. HP\/WA: 6281234567890/)
+    assert.doesNotMatch(partialWithPhoneReply, /Nomor HP \/ WhatsApp aktif yang bisa dihubungi\?/i)
   })
 })
 
@@ -661,6 +710,30 @@ describe('human handover & continuous order extraction', () => {
     assert.equal(order.status, 'BARU')
     assert.equal(order.items[0].quantity, 2)
     assert.match(order.address, /Jl Mawar 10/i)
+  })
+
+  test('WhatsApp menyimpan nomor HP eksplisit dari pesan bernomor bila pelanggan menyebutkannya', async () => {
+    const sender = phone('97')
+    const explicitPhone = '6281277788899'
+    testPhones.push(explicitPhone)
+
+    await request(app)
+      .post(`${webhookUrl}?token=rahasia-uji-123`)
+      .send({
+        device: '628000000000',
+        sender,
+        name: 'Budi WA',
+        message: `1. Budi WA\n2. 2 Galon Uji ${runId}\n3. Jl Anggrek No. 4\n4. Tunai\n5. 0812-7778-8899`,
+        timestamp: 1730001050,
+      })
+      .expect(200)
+
+    const order = await waitFor(() =>
+      prisma.order.findFirst({ where: { customerPhone: explicitPhone }, include: { items: true } }),
+    )
+    assert.ok(order, 'pesanan WA dengan nomor HP eksplisit harus tercatat')
+    assert.equal(order.customerPhone, explicitPhone)
+    assert.equal(order.items[0].quantity, 2)
   })
 })
 

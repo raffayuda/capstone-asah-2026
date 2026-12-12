@@ -176,7 +176,7 @@ function extractUsage(aiMessage) {
   return null
 }
 
-function buildSystemPrompt({ basePrompt, contextText, profile, classification }) {
+function buildSystemPrompt({ basePrompt, contextText, profile, classification, channel, senderPhone }) {
   const qrisMerchantName = normalizeQrisMerchantName(profile?.qrisMerchantName)
   const qrisVersion = profile?.qrisUpdatedAt ? new Date(profile.qrisUpdatedAt).getTime() : null
   const qrisImageUrl = getPublicQrisImageUrl({
@@ -186,6 +186,10 @@ function buildSystemPrompt({ basePrompt, contextText, profile, classification })
   const intentRoutingGuide = isComplaint
     ? '\nROUTING INTENT KELUHAN: Pelanggan sedang menyampaikan keluhan/masalah. Sampaikan empati, gunakan informasi garansi/kebijakan pada konteks RAG bila ada, dan arahkan agar menghubungi kontak admin/pemilik depot agar segera ditindaklanjuti.'
     : ''
+  const phoneNote =
+    channel === 'TELEGRAM' && !senderPhone
+      ? '\n- CATATAN PENTING TELEGRAM: Nomor HP/WhatsApp pelanggan BELUM tersimpan. WAJIB tanyakan dan pastikan pelanggan menuliskan atau membagikan nomor HP/WhatsApp sebelum memanggil `create_order_draft`.'
+      : ''
 
   return [
     basePrompt || 'Kamu adalah asisten resmi Depot Air Minum Tirta Mandiri yang ramah dan solutif.',
@@ -199,10 +203,12 @@ function buildSystemPrompt({ basePrompt, contextText, profile, classification })
     '- BATASAN TOPIK KETAT (OUT-OF-CONTEXT): Tolak dengan sopan SEMUA pertanyaan di luar layanan Depot Air Minum Tirta Mandiri (termasuk berhitung/matematika umum, ibu kota/geografi, politik, pemrograman, resep masakan, olahraga, hiburan, terjemahan umum, atau resep obat) TANPA memberikan jawaban faktual atas pertanyaan luar konteks tersebut, lalu arahkan kembali ke layanan depot.',
     '- Tanggapi sapaan santai ("halo", "pagi", "siang", "min", dsb.) dengan ramah dan tawarkan bantuan terkait depot air.',
     '- JIKA PELANGGAN INGIN MEMESAN GALON di awal tapi data belum lengkap, LANGSUNG TANYAKAN POIN YANG MASIH KURANG:',
-    '  1. Atas nama siapa pemesanannya? (dan nomor HP/WA jika belum diketahui)',
+    '  1. Atas nama siapa pemesanannya?',
     '  2. Berapa galon dan ukuran berapa?',
     '  3. Mau diantar ke rumah (sebutkan alamat lengkap) atau diambil langsung di depot?',
     '  4. Mau bayar Tunai (COD / cash saat sampai) atau Non-Tunai (QRIS / Transfer)?',
+    '  5. Nomor HP / WhatsApp aktif yang bisa dihubungi?',
+    phoneNote,
     '- JIKA PELANGGAN SUDAH MENJAWAB SEBAGIAN DATA:',
     '  * Tanyakan HANYA informasi yang masih kurang secara santai dan spesifik.',
     '  * JANGAN mengulang pertanyaan yang sudah dijawab.',
@@ -211,7 +217,9 @@ function buildSystemPrompt({ basePrompt, contextText, profile, classification })
     `  * Jelaskan bahwa depot menerima QRIS atas nama ${qrisMerchantName}.`,
     `  * Berikan tautan langsung untuk melihat barcode QRIS: ${qrisImageUrl}`,
     '  * Setelah transfer, minta pelanggan mengirimkan foto bukti transfer ke chat ini.',
-  ].join('\n')
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 function createAgentNode({ targetModel, temperature, maxTokens, tools, maxSteps }) {
@@ -502,6 +510,8 @@ export async function runDepotAgentGraph({
       contextText: fullContextText,
       profile: knowledge.profile,
       classification,
+      channel: agentContext.channel,
+      senderPhone: agentContext.senderPhone,
     })
 
     cachedPrepared = {

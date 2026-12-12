@@ -62,6 +62,7 @@ export function buildRuleBasedReply({
   draft = null,
   hasAttachment = false,
   channel = 'WHATSAPP',
+  customerPhone = null,
 }) {
   const lines = []
   const chatChannelLabel = channel === 'TELEGRAM' ? 'Telegram' : 'WhatsApp'
@@ -108,6 +109,7 @@ export function buildRuleBasedReply({
 
         const missing = []
         if (!order.customerName) missing.push('atas nama siapa')
+        if (!order.customerPhone) missing.push('nomor HP/WhatsApp yang bisa dihubungi')
         if (!isDelivery && !isPickup) missing.push('mau diantar atau diambil di depot')
         if (isDelivery && !order.address) missing.push('alamat lengkap pengantaran')
         if (!order.paymentMethod) missing.push('metode pembayaran (Tunai/COD atau Non-Tunai/Transfer)')
@@ -144,11 +146,12 @@ export function buildRuleBasedReply({
       } else if (order) {
         lines.push(`Terima kasih, pesanan Anda sudah kami catat dengan nomor #${order.orderNumber}.`)
         lines.push(
-          'Mohon infokan atas nama siapa, mau diantar atau diambil di depot, jumlah galon, serta metode pembayaran (Tunai/COD atau Non-Tunai/Transfer) kak.',
+          'Mohon infokan atas nama siapa, nomor HP/WhatsApp, mau diantar atau diambil di depot, jumlah galon, serta metode pembayaran (Tunai/COD atau Non-Tunai/Transfer) kak.',
         )
       } else if (
         draft &&
         (draft.customerName ||
+          draft.customerPhone ||
           (draft.items && draft.items.length > 0) ||
           draft.fulfillmentType ||
           draft.address ||
@@ -157,11 +160,13 @@ export function buildRuleBasedReply({
       ) {
         const isDelivery = draft.fulfillmentType === 'DELIVERY' || Boolean(draft.address)
         const isPickup = draft.fulfillmentType === 'PICKUP'
+        const effectivePhone = draft.customerPhone || customerPhone || null
 
         lines.push(
           `Baik${draft.customerName ? ` kak ${draft.customerName}` : ''}, data sementara yang sudah kami catat:`,
         )
         if (draft.customerName) lines.push(`• Atas nama: ${draft.customerName}`)
+        if (effectivePhone) lines.push(`• No. HP/WA: ${effectivePhone}`)
         if (draft.items?.length) {
           for (const item of draft.items) {
             lines.push(`• Produk: ${item.quantity}x ${item.productName}`)
@@ -192,6 +197,7 @@ export function buildRuleBasedReply({
           }
         }
         if (!draft.customerName) missingLines.push('• Atas nama siapa pemesanannya?')
+        if (!effectivePhone) missingLines.push('• Nomor HP / WhatsApp aktif yang bisa dihubungi?')
         if (!isDelivery && !isPickup) {
           missingLines.push('• Mau diantar (sertakan alamat lengkap) atau diambil di depot?')
         } else if (isDelivery && !draft.address) {
@@ -212,6 +218,7 @@ export function buildRuleBasedReply({
           '2. Berapa galon & ukuran berapa (19L atau 6L)?',
           '3. Mau diantar (sertakan alamat lengkap) atau diambil langsung di depot?',
           '4. Pembayaran mau Tunai / COD atau Non-Tunai (QRIS / Transfer)?',
+          '5. Nomor HP / WhatsApp aktif yang bisa dihubungi?',
           '',
           `Catatan: Jika memilih Non-Tunai, foto barcode QRIS (A/N ${normalizeQrisMerchantName(profile?.qrisMerchantName)}) akan otomatis kami kirimkan ke chat ${chatChannelLabel} ini. Bukti transfer bisa langsung difoto dan dikirim ke sini. 🙏`,
         )

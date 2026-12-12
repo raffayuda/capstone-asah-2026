@@ -128,10 +128,10 @@ before(async () => {
 
 after(async () => {
   await prisma.waterQualityCheck.deleteMany({ where: { notes: 'test_check_auto' } })
-  await prisma.telegramMessage.deleteMany({ where: { chatId: '888111222' } })
-  await prisma.orderItem.deleteMany({ where: { order: { customerPhone: '6281299988877' } } })
-  await prisma.order.deleteMany({ where: { customerPhone: '6281299988877' } })
-  await prisma.customer.deleteMany({ where: { phone: '6281299988877' } })
+  await prisma.telegramMessage.deleteMany({ where: { chatId: { in: ['888111222', '777222333'] } } })
+  await prisma.orderItem.deleteMany({ where: { order: { customerPhone: { in: ['6281299988877', '6281355566677'] } } } })
+  await prisma.order.deleteMany({ where: { customerPhone: { in: ['6281299988877', '6281355566677'] } } })
+  await prisma.customer.deleteMany({ where: { phone: { in: ['6281299988877', '6281355566677'] } } })
   await prisma.product.deleteMany({ where: { id: 'test-galon-19' } }).catch(() => {})
   await prisma.user.deleteMany({ where: { email: 'wq-owner@test.local' } })
   await prisma.aiSetting.deleteMany({ where: { id: 'ai' } })
@@ -284,6 +284,50 @@ describe('Water Quality & Telegram Bot', () => {
     assert.ok(greetingReply, 'Bot harus membalas dengan formulir pesanan baru, bukan foto QRIS order lama')
     assert.match(greetingReply.body || '', /Atas nama siapa pemesanannya\?/i)
     assert.doesNotMatch(greetingReply.body || '', /Pesanan Web Palsu|ORD-TEST-WEB-HIJACK/i)
+
+    // 6. User baru Telegram (belum pernah kirim kontak) mulai memesan -> harus ditanya ke-5 poin termasuk nomor HP + tombol kontak
+    tgRequests.length = 0
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90006,
+        message: {
+          message_id: 1,
+          chat: { id: 777222333, type: 'private' },
+          from: { id: 777222333, first_name: 'Siti', username: 'siti_tg', is_bot: false },
+          text: 'halo mau pesan galon',
+        },
+      })
+      .expect(200)
+
+    const newTgReply = tgRequests.find((r) => r.url.endsWith('/sendMessage'))
+    assert.ok(newTgReply, 'Bot Telegram harus membalas user baru dengan form 5 pertanyaan')
+    assert.match(newTgReply.body || '', /5\.\s*Nomor HP \/ WhatsApp aktif yang bisa dihubungi\?/i)
+    assert.match(newTgReply.body || '', /Bagikan Nomor HP \/ WhatsApp/i)
+
+    // 7. User baru menjawab lengkap dengan nomor HP pada poin 5 -> order Telegram harus langsung tercatat
+    tgRequests.length = 0
+    await request(app)
+      .post('/api/telegram/webhook')
+      .set('x-telegram-bot-api-secret-token', 'tg_secret_test_abc')
+      .send({
+        update_id: 90007,
+        message: {
+          message_id: 2,
+          chat: { id: 777222333, type: 'private' },
+          from: { id: 777222333, first_name: 'Siti', username: 'siti_tg', is_bot: false },
+          text: '1. Siti\n2. 2 galon 19L\n3. Jl Kenanga No 8\n4. Tunai\n5. 0813-5556-6677',
+        },
+      })
+      .expect(200)
+
+    const sitiOrder = await prisma.order.findFirst({
+      where: { customerPhone: '6281355566677', source: 'TELEGRAM' },
+      include: { items: true },
+    })
+    assert.ok(sitiOrder, 'Pesanan Telegram dari input nomor HP teks harus tercatat')
+    assert.equal(sitiOrder.items[0].quantity, 2)
   })
 
   test('Water quality overview, upload foto + pH + TDS, dan catat backwash filter', async () => {

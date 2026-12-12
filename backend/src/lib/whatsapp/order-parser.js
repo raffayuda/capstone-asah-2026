@@ -25,6 +25,26 @@ const NUMBER_WORDS = {
 const QUANTITY_VERBS = '(?:pesan|pesen|order|beli|kirim|minta|butuh|tambah|ambil|mau|ingin)'
 const MAX_QUANTITY = 999
 
+export function normalizePhoneNumber(value) {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  if (digits.startsWith('62')) return digits
+  if (digits.startsWith('8')) return `62${digits}`
+  return digits
+}
+
+export function extractPhoneFromText(text) {
+  const matches = String(text ?? '').match(/(?:\+?62|0)8[\d\s\-]{7,15}/g) || []
+  for (const raw of matches) {
+    const normalized = normalizePhoneNumber(raw)
+    if (normalized.startsWith('628') && normalized.length >= 10 && normalized.length <= 15) {
+      return normalized
+    }
+  }
+  return null
+}
+
 function normalize(text) {
   return String(text ?? '')
     .toLowerCase()
@@ -130,7 +150,9 @@ function extractCustomerName(message) {
     const match = text.match(pattern)
     if (match) {
       let name = match[1].replace(/\s+/g, ' ').trim()
-      const cutMatch = name.match(/^(.*?)(?:\s*[,;]|\s+\b(?:alamat|jl|jalan|antar|kirim|pesan|beli|nohp|no\s*hp|wa)\b)/i)
+      const cutMatch = name.match(
+        /^(.*?)(?:\s*[,;]|\s+\b(?:alamat|jl|jalan|antar|kirim|pesan|beli|nohp|no\s*hp|nomor\s*(?:hp|wa|telepon)|hp|telepon|telp|wa)\b)/i,
+      )
       if (cutMatch && cutMatch[1].trim()) {
         name = cutMatch[1].trim()
       }
@@ -190,6 +212,7 @@ export function hasPartialOrderData(draft) {
   if (!draft) return false
   return Boolean(
     draft.customerName ||
+      draft.customerPhone ||
       (draft.items && draft.items.length > 0) ||
       draft.fulfillmentType ||
       draft.address ||
@@ -209,6 +232,7 @@ export function mergeOrderDrafts(baseDraft, newerDraft) {
 
   return {
     customerName: newerDraft.customerName || baseDraft.customerName || null,
+    customerPhone: newerDraft.customerPhone || baseDraft.customerPhone || null,
     items,
     ambiguousProducts,
     fulfillmentType,
@@ -220,7 +244,7 @@ export function mergeOrderDrafts(baseDraft, newerDraft) {
 
 /**
  * @param {{ message: string, products: Array<{id:string,name:string,price:number}> }} input
- * @returns {{ customerName: string|null, items: Array, ambiguousProducts?: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
+ * @returns {{ customerName: string|null, customerPhone: string|null, items: Array, ambiguousProducts?: Array, fulfillmentType: string|null, paymentMethod: string|null, address: string|null, notes: string|null }}
  */
 export function parseOrderDraft({ message, products }) {
   const text = normalize(message)
@@ -320,6 +344,7 @@ export function parseOrderDraft({ message, products }) {
 
   return {
     customerName: extractCustomerName(message),
+    customerPhone: extractPhoneFromText(message),
     items,
     ambiguousProducts,
     fulfillmentType,

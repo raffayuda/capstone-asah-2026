@@ -15,9 +15,11 @@ import { generateOrderNumber } from '../transactions-service.js'
 import { proofAbsolutePath } from '../upload.js'
 import { resolveIntent } from '../whatsapp/intent.js'
 import {
+  extractPhoneFromText,
   hasPartialOrderData,
   isOrderReadyToCreate,
   mergeOrderDrafts,
+  normalizePhoneNumber as normalizePhone,
   parseOrderDraft,
 } from '../whatsapp/order-parser.js'
 import { buildRuleBasedReply } from '../whatsapp/reply.js'
@@ -39,21 +41,6 @@ const FALLBACK_REPLY =
 const ATTACHMENT_REPLY =
   'Terima kasih, foto Anda sudah kami terima dan akan diperiksa petugas depot.\n' +
   'Jika ini bukti transfer pembayaran, pastikan Anda sudah membuat pesanan agar dapat langsung kami cocokkan. 🙏'
-
-function normalizePhone(value) {
-  const digits = String(value ?? '').replace(/\D/g, '')
-  if (!digits) return ''
-  if (digits.startsWith('0')) return `62${digits.slice(1)}`
-  if (digits.startsWith('62')) return digits
-  if (digits.startsWith('8')) return `62${digits}`
-  return digits
-}
-
-function extractPhoneFromText(text) {
-  const match = String(text ?? '').match(/(?:\+?62|0)8\d{7,12}/)
-  if (!match) return ''
-  return normalizePhone(match[0])
-}
 
 export function telegramMediaPath(storageKey) {
   const resolved = path.resolve(mediaRoot, storageKey)
@@ -536,7 +523,7 @@ export async function handleTelegramUpdate(update) {
     if (hasIntentOrder || shouldResumeAfterContact || (body && hasDraftActivity && intent === 'lainnya')) {
       intent = 'pemesanan'
       if (!customer?.phone) {
-        needsPhoneForOrder = true
+        needsPhoneForOrder = Boolean(draft && isOrderReadyToCreate(draft, contactName))
       } else {
         const result = await processOrUpdateTelegramOrder({
           customer,
@@ -573,6 +560,7 @@ export async function handleTelegramUpdate(update) {
         order,
         draft: activeDraft,
         channel: 'TELEGRAM',
+        customerPhone: customer?.phone ?? null,
       })
       reply = `Terima kasih! Nomor HP Anda (${customer?.phone}) sudah terhubung.\n\n${confirmText}`
     } else {
@@ -626,6 +614,7 @@ export async function handleTelegramUpdate(update) {
         order,
         draft: activeDraft,
         channel: 'TELEGRAM',
+        customerPhone: customer?.phone ?? null,
       })
     }
   } else {
@@ -637,7 +626,16 @@ export async function handleTelegramUpdate(update) {
       order,
       draft: activeDraft,
       channel: 'TELEGRAM',
+      customerPhone: customer?.phone ?? null,
     })
+  }
+
+  if (!replyMarkup && !customer?.phone && intent === 'pemesanan' && !message.contact) {
+    replyMarkup = {
+      keyboard: [[{ text: '📱 Bagikan Nomor HP / WhatsApp', request_contact: true }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    }
   }
 
   const isQrisDirectlyAsked =

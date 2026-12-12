@@ -220,7 +220,10 @@ async function findOpenOrder(sender) {
   const phone = normalizePhone(sender)
   return prisma.order.findFirst({
     where: {
-      customerPhone: { in: [sender, phone] },
+      OR: [
+        { customerPhone: { in: [sender, phone] } },
+        { messages: { some: { sender: { in: [sender, phone] } } } },
+      ],
       source: 'WHATSAPP',
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
       createdAt: { gte: new Date(Date.now() - OPEN_ORDER_WINDOW_MS) },
@@ -247,7 +250,10 @@ async function findActiveOrderForProof(sender) {
   const phone = normalizePhone(sender)
   return prisma.order.findFirst({
     where: {
-      customerPhone: { in: [sender, phone] },
+      OR: [
+        { customerPhone: { in: [sender, phone] } },
+        { messages: { some: { sender: { in: [sender, phone] } } } },
+      ],
       status: { in: ['BARU', 'DIKONFIRMASI', 'DIPROSES'] },
       paymentStatus: { in: ['BELUM_BAYAR', 'MENUNGGU_VERIFIKASI', 'MENUNGGU_PEMBAYARAN'] },
     },
@@ -372,6 +378,7 @@ async function createDraftOrder({ message, sender, contactName, products, draft:
     : null
 
   const phone = normalizePhone(sender)
+  const resolvedCustomerPhone = draft?.customerPhone || sender
   const resolvedCustomerName = draft.customerName || contactName || null
   const customer = await prisma.customer.upsert({
     where: { phone },
@@ -389,7 +396,7 @@ async function createDraftOrder({ message, sender, contactName, products, draft:
       fulfillmentType,
       customerId: customer.id,
       customerName: resolvedCustomerName,
-      customerPhone: sender,
+      customerPhone: resolvedCustomerPhone,
       address: draft.address,
       notes: draft.notes,
       paymentMethod: draft.paymentMethod,
@@ -423,6 +430,9 @@ async function processOrUpdateDraftOrder({ message, sender, contactName, product
           })
           .catch(() => {})
       }
+    }
+    if (draft.customerPhone && existing.customerPhone !== draft.customerPhone) {
+      updates.customerPhone = draft.customerPhone
     }
     if (draft.fulfillmentType && existing.fulfillmentType !== draft.fulfillmentType) {
       updates.fulfillmentType = draft.fulfillmentType
@@ -647,6 +657,7 @@ export async function handleInboundMessage(payload) {
     const hasOrderUpdate =
       existing &&
       (draft?.customerName ||
+        draft?.customerPhone ||
         draft?.fulfillmentType ||
         draft?.address ||
         draft?.paymentMethod ||
@@ -773,6 +784,7 @@ export async function handleInboundMessage(payload) {
           order,
           draft: activeDraft,
           channel: 'WHATSAPP',
+          customerPhone: order?.customerPhone || activeDraft?.customerPhone || null,
         })
       } catch (err2) {
         reply = FALLBACK_REPLY
@@ -789,6 +801,7 @@ export async function handleInboundMessage(payload) {
         order,
         draft: activeDraft,
         channel: 'WHATSAPP',
+        customerPhone: order?.customerPhone || activeDraft?.customerPhone || null,
       })
     } catch (error) {
       console.error('[wa] gagal menyusun balasan aturan:', error?.message)
