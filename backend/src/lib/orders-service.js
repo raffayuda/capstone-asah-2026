@@ -208,15 +208,20 @@ export async function createOrder(input) {
     scheduledAt,
     paymentMethod = 'TUNAI',
     createdById = null,
+    allowOptionalCustomerFields = false,
+    includeDeliveryFee = true,
   } = input
 
   if (!Array.isArray(items) || items.length === 0) {
     throw ApiError.unprocessable('Pesanan harus berisi minimal satu layanan.')
   }
 
-  const phone = normalizePhone(customerPhone)
-  if (phone.length < 9 || phone.length > 15) {
-    throw ApiError.unprocessable('Nomor WhatsApp tidak valid.')
+  const rawPhone = cleanText(customerPhone, 30)
+  const phone = rawPhone ? normalizePhone(rawPhone) : ''
+  if (!allowOptionalCustomerFields || rawPhone) {
+    if (phone.length < 9 || phone.length > 15) {
+      throw ApiError.unprocessable('Nomor WhatsApp tidak valid.')
+    }
   }
 
   if (!Object.values(FULFILLMENT_TYPE).includes(fulfillmentType)) {
@@ -228,7 +233,11 @@ export async function createOrder(input) {
   }
 
   const deliveryAddress = cleanText(address, 300)
-  if (fulfillmentType === FULFILLMENT_TYPE.DELIVERY && (!deliveryAddress || deliveryAddress.length < 8)) {
+  if (
+    !allowOptionalCustomerFields &&
+    fulfillmentType === FULFILLMENT_TYPE.DELIVERY &&
+    (!deliveryAddress || deliveryAddress.length < 8)
+  ) {
     throw ApiError.unprocessable(
       'Alamat pengantaran wajib diisi minimal 8 karakter untuk pesanan antar.',
     )
@@ -237,18 +246,22 @@ export async function createOrder(input) {
   const preparedItems = await buildTransactionItems(items)
   const subtotal = sumItems(preparedItems)
   const deliveryFee =
-    fulfillmentType === FULFILLMENT_TYPE.DELIVERY ? env.ORDER_DELIVERY_FEE : 0
+    fulfillmentType === FULFILLMENT_TYPE.DELIVERY && includeDeliveryFee
+      ? env.ORDER_DELIVERY_FEE
+      : 0
   const totalAmount = subtotal + deliveryFee
   const schedule = parseScheduledAt(scheduledAt)
   const name = cleanText(customerName, 120)
   const orderNumber = await generateOrderNumber(jakartaDateKey())
 
   return prisma.$transaction(async (tx) => {
-    const customer = await upsertCustomer(tx, {
-      name,
-      phone,
-      address: deliveryAddress,
-    })
+    const customer = phone
+      ? await upsertCustomer(tx, {
+          name,
+          phone,
+          address: deliveryAddress,
+        })
+      : null
 
     return tx.order.create({
       data: {
@@ -256,8 +269,8 @@ export async function createOrder(input) {
         source,
         status: ORDER_STATUS.BARU,
         fulfillmentType,
-        customerId: customer.id,
-        customerName: name ?? customer.name ?? null,
+        customerId: customer?.id ?? null,
+        customerName: name ?? customer?.name ?? null,
         customerPhone: phone,
         address: fulfillmentType === FULFILLMENT_TYPE.DELIVERY ? deliveryAddress : null,
         scheduledAt: schedule,
@@ -386,7 +399,7 @@ export async function updateOrderStatus({ orderId, status, note, actor }) {
 export async function completeOrder({ orderId, actor, paymentMethod, notes, markPaid = false }) {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    include: { items: true },
+    include: { items: true, proof: true },
   })
 
   if (!order) throw ApiError.notFound('Pesanan tidak ditemukan.')
@@ -451,11 +464,35 @@ export async function completeOrder({ orderId, actor, paymentMethod, notes, mark
         transactionNumber,
         transactionAt: now,
         cashierId: actor.user.id,
+        customerId: order.customerId ?? null,
+        customerName: order.customerName ?? null,
+        customerPhone: order.customerPhone || null,
+        fulfillmentType: order.fulfillmentType ?? FULFILLMENT_TYPE.PICKUP,
+        address: order.address ?? null,
         paymentMethod: method,
         status: 'SELESAI',
         totalAmount,
         notes: `Pesanan ${order.orderNumber}${extraNotes ? ` (${extraNotes})` : ''}`,
         items: { create: transactionItems },
+        ...(order.proof
+          ? {
+              proof: {
+                create: {
+                  storageKey: order.proof.storageKey,
+                  originalFileName: order.proof.originalFileName,
+                  mimeType: order.proof.mimeType,
+                  fileSize: order.proof.fileSize,
+                  imageData: order.proof.imageData,
+                  uploadedById: order.proof.verifiedById || actor.user.id,
+                  uploadedAt: order.proof.uploadedAt,
+                  verificationStatus: order.proof.verificationStatus,
+                  verifiedAt: order.proof.verifiedAt,
+                  verifiedById: order.proof.verifiedById,
+                  verificationNote: order.proof.note,
+                },
+              },
+            }
+          : {}),
       },
     })
 
@@ -963,8 +1000,29 @@ export async function getCustomerDetail(id) {
   return customer
 }
 
-export async function listOrders({ page = 1, pageSize = 10, status, source, search, date }) {
+export async function listOrders({
+  page = 1,
+  pageSize = 10,
+  status,
+  source,
+  search,
+  date,
+  includeCompleted = false,
+}) {
+  // Pesanan yang sudah SELESAI & LUNAS berpindah ke halaman Transaksi sehingga
+  // tidak memenuhi antrean Pesanan aktif kecuali diminta eksplisit.
+  const hideSettledCompleted = !includeCompleted && status !== ORDER_STATUS.SELESAI
+  const settledFilter = hideSettledCompleted
+    ? {
+        NOT: {
+          status: ORDER_STATUS.SELESAI,
+          paymentStatus: PAYMENT_STATUS.LUNAS,
+        },
+      }
+    : {}
+
   const where = {
+    ...settledFilter,
     ...(status ? { status } : {}),
     ...(source ? { source } : {}),
     ...(date
@@ -986,6 +1044,15 @@ export async function listOrders({ page = 1, pageSize = 10, status, source, sear
       : {}),
   }
 
+  const countsWhere = includeCompleted
+    ? undefined
+    : {
+        NOT: {
+          status: ORDER_STATUS.SELESAI,
+          paymentStatus: PAYMENT_STATUS.LUNAS,
+        },
+      }
+
   const [items, total, counts] = await Promise.all([
     prisma.order.findMany({
       where,
@@ -995,7 +1062,11 @@ export async function listOrders({ page = 1, pageSize = 10, status, source, sear
       take: pageSize,
     }),
     prisma.order.count({ where }),
-    prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
+    prisma.order.groupBy({
+      by: ['status'],
+      ...(countsWhere ? { where: countsWhere } : {}),
+      _count: { _all: true },
+    }),
   ])
 
   return {

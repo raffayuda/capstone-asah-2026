@@ -38,6 +38,12 @@ export const uploadProof = multer({
   limits: { fileSize: maxProofSizeBytes, files: 1 },
 }).single('proof')
 
+export const uploadNotePhoto = multer({
+  storage: multer.memoryStorage(),
+  fileFilter,
+  limits: { fileSize: maxProofSizeBytes, files: 1 },
+}).single('photo')
+
 export function proofAbsolutePath(storageKey) {
   const resolved = path.resolve(storageRoot, storageKey)
   if (!resolved.startsWith(storageRoot)) {

@@ -115,7 +115,7 @@ export function TransaksiList() {
         <CardContent className="space-y-4 p-5">
           <div className="grid gap-4 lg:grid-cols-4">
             <div className="space-y-2 lg:col-span-2">
-              <Label htmlFor="search">Cari nomor transaksi</Label>
+              <Label htmlFor="search">Cari transaksi atau pelanggan</Label>
               <div className="relative">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400"
@@ -125,7 +125,7 @@ export function TransaksiList() {
                   id="search"
                   value={filters.search}
                   onChange={(event) => updateFilter('search', event.target.value)}
-                  placeholder="Contoh: TRX-20260101-AB12CD"
+                  placeholder="Contoh: TRX-2026... atau Pak Rohman"
                   className="pl-9"
                 />
               </div>
@@ -263,6 +263,7 @@ export function TransaksiList() {
               <TableRow>
                 <TableHead>Nomor Transaksi</TableHead>
                 <TableHead>Waktu</TableHead>
+                <TableHead>Pelanggan</TableHead>
                 <TableHead>Petugas</TableHead>
                 <TableHead>Pembayaran</TableHead>
                 <TableHead>Status</TableHead>
@@ -285,6 +286,21 @@ export function TransaksiList() {
                     {formatDateTime(transaction.transactionAt)}
                   </TableCell>
                   <TableCell className="text-slate-600">
+                    <p className="font-medium text-slate-800">
+                      {transaction.customerName || '-'}
+                    </p>
+                    {(transaction.customerPhone || transaction.fulfillmentType === 'DELIVERY') && (
+                      <p className="text-xs text-slate-400">
+                        {[
+                          transaction.customerPhone,
+                          transaction.fulfillmentType === 'DELIVERY' ? 'Diantar' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-slate-600">
                     {transaction.cashier?.name || '-'}
                   </TableCell>
                   <TableCell>
@@ -295,7 +311,7 @@ export function TransaksiList() {
                   </TableCell>
                   <TableCell>
                     <VerificationStatusBadge
-                      status={transaction.paymentProof?.verificationStatus}
+                      status={(transaction.proof || transaction.paymentProof)?.verificationStatus}
                     />
                   </TableCell>
                   <TableCell className="text-right font-semibold text-slate-900">

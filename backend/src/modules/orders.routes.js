@@ -13,6 +13,7 @@ import {
 } from '../lib/order-status.js'
 import {
   analyzeAndAnnotateOrderProof,
+  attachOrderProof,
   cancelOrder,
   completeOrder,
   createSubscription,
@@ -27,7 +28,7 @@ import {
 } from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
 import { startOrderPayment } from '../lib/payments/order-payments.js'
-import { proofAbsolutePath } from '../lib/upload.js'
+import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
 
 const router = Router()
@@ -251,6 +252,19 @@ router.get(
       mimeType: proof.mimeType,
       fileName: proof.originalFileName,
     })
+  }),
+)
+
+router.post(
+  '/orders/:id/proof',
+  requireAuth,
+  uploadProof,
+  asyncHandler(async (req, res) => {
+    if (!req.file) {
+      throw ApiError.badRequest('Berkas bukti pembayaran wajib diunggah.')
+    }
+    const proof = await attachOrderProof({ orderId: req.params.id, file: req.file })
+    res.status(201).json({ data: proof })
   }),
 )
 

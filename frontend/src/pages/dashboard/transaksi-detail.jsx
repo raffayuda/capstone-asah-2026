@@ -83,7 +83,7 @@ export function TransaksiDetail() {
   )
 
   const data = transaction.data?.data ?? null
-  const proof = data?.paymentProof ?? null
+  const proof = data?.proof ?? data?.paymentProof ?? null
 
   useEffect(() => {
     let active = true
@@ -188,8 +188,7 @@ export function TransaksiDetail() {
     }
   }
 
-  const canUploadProof =
-    data?.paymentMethod === 'NON_TUNAI' && data?.status === 'SELESAI'
+  const canUploadProof = data?.status === 'SELESAI'
 
   return (
     <div className="space-y-6">
@@ -355,10 +354,10 @@ export function TransaksiDetail() {
                   </div>
                 )}
 
-                {data?.paymentMethod === 'TUNAI' && (
+                {data?.paymentMethod === 'TUNAI' && !proof && (
                   <Alert variant="info">
                     <AlertDescription>
-                      Transaksi tunai tidak memerlukan bukti pembayaran.
+                      Bukti pembayaran untuk transaksi tunai bersifat opsional.
                     </AlertDescription>
                   </Alert>
                 )}
@@ -395,6 +394,24 @@ export function TransaksiDetail() {
                     Mengunggah bukti tidak otomatis berarti pembayaran terverifikasi.
                   </p>
                 </div>
+
+                {(data?.customerName || data?.customerPhone || data?.address || data?.fulfillmentType === 'DELIVERY') && (
+                  <div className="space-y-2 border-b border-slate-100 pb-4">
+                    <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                      Pelanggan & Penerimaan
+                    </p>
+                    {data.customerName && (
+                      <p className="font-medium text-slate-900">{data.customerName}</p>
+                    )}
+                    {data.customerPhone && (
+                      <p className="text-xs text-slate-600">{data.customerPhone}</p>
+                    )}
+                    <p className="text-xs text-slate-600">
+                      {data.fulfillmentType === 'DELIVERY' ? 'Diantar' : 'Ambil di depot'}
+                      {data.address ? ` · ${data.address}` : ''}
+                    </p>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">

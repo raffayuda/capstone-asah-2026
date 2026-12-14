@@ -40,11 +40,10 @@ import { cn } from '@/lib/utils'
 const PAGE_SIZE = 10
 
 const TABS = [
-  { value: '', label: 'Semua' },
+  { value: '', label: 'Aktif' },
   { value: 'BARU', label: 'Baru' },
   { value: 'DIKONFIRMASI', label: 'Dikonfirmasi' },
   { value: 'DIPROSES', label: 'Diproses' },
-  { value: 'SELESAI', label: 'Selesai' },
   { value: 'DIBATALKAN', label: 'Dibatalkan' },
 ]
 
@@ -97,7 +96,7 @@ export function Pesanan() {
     <div className="space-y-6">
       <PageHeader
         title="Pesanan"
-        description="Satu antrean untuk pesanan web, WhatsApp, dan langganan. Selesaikan pesanan untuk membuat transaksi."
+        description="Antrean pesanan yang masih diproses atau belum lunas. Pesanan yang sudah lunas & selesai otomatis masuk ke Transaksi."
         actions={
           <Button
             variant="outline"
@@ -257,7 +256,9 @@ export function Pesanan() {
                         <p className="text-[13px] font-medium text-ink">
                           {order.customerName || 'Tanpa nama'}
                         </p>
-                        <p className="text-[11.5px] text-muted">{order.customerPhone}</p>
+                        <p className="text-[11.5px] text-muted">
+                          {order.customerPhone || 'Tanpa no. HP'}
+                        </p>
                         {(() => {
                           if (!order.proof || order.status === 'SELESAI' || order.status === 'DIBATALKAN') {
                             return null

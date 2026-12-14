@@ -176,6 +176,8 @@ export const endpoints = {
 
   products: '/products',
   transactions: '/transactions',
+  transactionsBatch: '/transactions/batch',
+  transactionsParseNotes: '/transactions/parse-notes',
   reportsSummary: '/reports/summary',
   reportsDaily: '/reports/daily',
   reportsWeekly: '/reports/weekly',

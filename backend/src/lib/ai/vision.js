@@ -298,3 +298,66 @@ export async function analyzePaymentProof({
     noteText,
   }
 }
+
+/**
+ * Membaca foto catatan transaksi (buku kas, kertas nota, daftar ketikan/tulisan
+ * tangan) dan mengekstrak satu atau beberapa entri transaksi terstruktur.
+ */
+export async function parseTransactionNotePhoto({ base64DataUrl, products = [] }) {
+  if (!base64DataUrl) return null
+
+  const catalogLines = (Array.isArray(products) ? products : [])
+    .filter((p) => p && p.isActive !== false)
+    .map((p) => `- id: "${p.id}" | nama: "${p.name}" | harga: ${p.price}`)
+    .join('\n')
+
+  const prompt = [
+    'Kamu adalah asisten kasir depot air minum isi ulang (Tirta Mandiri).',
+    'Bacalah foto catatan penjualan / transaksi ini (bisa tulisan tangan di buku catatan, struk catatan, atau daftar chat).',
+    'Daftar produk resmi depot saat ini:',
+    catalogLines || '- Galon 19 Liter\n- Galon 6 Liter',
+    '',
+    'Tugasmu mengekstrak SETIAP baris/catatan pelanggan yang ada di gambar menjadi array JSON.',
+    'Perhatian penting:',
+    '- Jangan tertukar antara ukuran liter ("6 liter", "19 liter", "6L", "19L") dengan jumlah beli (quantity). Contoh: "Pak rohman beli galon 6 liter" berarti product "Galon 6 Liter" dengan quantity 1.',
+    '- Jika ada kata "belum lunas", "belum bayar", "utang", "kasbon", "pending", "dp", set isSettled: false. Jika tertulis lunas/dibayar atau catatan penjualan selesai tanpa tanda utang, set isSettled: true.',
+    '- Jika ada keterangan antar / alamat pengantaran, set fulfillmentType: "DELIVERY" dan isi address. Jika tidak ada, set "PICKUP".',
+    '- Jika tertulis transfer/QRIS/non-tunai/e-wallet, set paymentMethod: "NON_TUNAI". Selain itu set "TUNAI".',
+    '',
+    'Balas HANYA JSON murni tanpa markdown atau penjelasan lain dengan format:',
+    '{"isReadableNote":boolean,"rawTranscript":"teks ringkasan tiap baris dipisah \\n","entries":[{"customerName":"string atau null","customerPhone":"string atau null","items":[{"productId":"id produk dari daftar di atas atau null","productName":"nama produk terbaca","quantity":1}],"fulfillmentType":"PICKUP atau DELIVERY","address":"string atau null","paymentMethod":"TUNAI atau NON_TUNAI","isSettled":true,"notes":"catatan tambahan atau null","rawLine":"bunyi baris aslinya"}]}',
+  ].join('\n')
+
+  const t0 = Date.now()
+  const result = await callVisionModel({
+    prompt,
+    base64DataUrl,
+    maxTokens: 1200,
+    timeoutMs: 25000,
+  })
+  if (!result) return null
+
+  const parsed = extractJsonObject(result.text)
+  const rawEntries = Array.isArray(parsed?.entries) ? parsed.entries : []
+  const rawTranscript =
+    typeof parsed?.rawTranscript === 'string' && parsed.rawTranscript.trim()
+      ? parsed.rawTranscript.trim()
+      : result.text.trim()
+
+  await recordAiInteraction({
+    channel: 'VISION_NOTE',
+    userMessage: 'Scan foto catatan transaksi',
+    assistantReply: `Terbaca ${rawEntries.length} entri catatan transaksi (${rawTranscript.slice(0, 120)})`.slice(0, 290),
+    model: result.model,
+    engine: 'openrouter_vision',
+    latencyMs: Date.now() - t0,
+    status: 'ANSWERED',
+  })
+
+  return {
+    isReadableNote: parsed ? parsed.isReadableNote !== false : Boolean(rawTranscript),
+    rawTranscript,
+    rawEntries,
+    model: result.model,
+  }
+}

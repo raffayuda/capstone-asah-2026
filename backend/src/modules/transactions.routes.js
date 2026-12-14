@@ -3,9 +3,12 @@ import fs from 'node:fs'
 import { Router } from 'express'
 import { z } from 'zod'
 
+import { env } from '../config/env.js'
 import { requireAuth, requireRole } from '../lib/auth.js'
+import { parseTransactionNotePhoto } from '../lib/ai/vision.js'
 import { ApiError } from '../lib/errors.js'
 import { asyncHandler } from '../lib/http.js'
+import { createOrder } from '../lib/orders-service.js'
 import { prisma } from '../lib/prisma.js'
 import {
   buildTransactionItems,
@@ -13,11 +16,16 @@ import {
   sumItems,
 } from '../lib/transactions-service.js'
 import {
+  normalizePhoneNumber,
+  normalizeVisionNoteEntries,
+  parseTransactionNoteLines,
+} from '../lib/transaction-note-parser.js'
+import {
   readUploadedFileBuffer,
   resolveMediaFromSources,
   sendImageBuffer,
 } from '../lib/media-helper.js'
-import { proofAbsolutePath, uploadProof } from '../lib/upload.js'
+import { proofAbsolutePath, uploadNotePhoto, uploadProof } from '../lib/upload.js'
 import { validate } from '../lib/validate.js'
 import { dayRangeToUtc, isValidDateKey, jakartaDateKey } from '../lib/datetime.js'
 
@@ -32,8 +40,21 @@ const createSchema = z.object({
       }),
     )
     .min(1, 'Transaksi harus memiliki minimal satu item'),
-  paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']),
+  paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).default('TUNAI'),
   notes: z.string().max(500).nullish(),
+  customerName: z.string().max(120).nullish(),
+  customerPhone: z.string().max(30).nullish(),
+  fulfillmentType: z.enum(['PICKUP', 'DELIVERY']).default('PICKUP'),
+  address: z.string().max(300).nullish(),
+  includeDeliveryFee: z.boolean().optional(),
+  isSettled: z.boolean().default(true),
+})
+
+const batchCreateSchema = z.object({
+  entries: z
+    .array(createSchema)
+    .min(1, 'Minimal satu entri harus disiapkan.')
+    .max(50, 'Maksimal 50 entri dalam satu pengiriman.'),
 })
 
 const cancelSchema = z.object({
@@ -58,6 +79,7 @@ const listSchema = z.object({
 
 const detailInclude = {
   items: true,
+  customer: { select: { id: true, name: true, phone: true, address: true } },
   cashier: { select: { id: true, name: true, username: true, role: true } },
   cancelledBy: { select: { id: true, name: true, username: true, role: true } },
   proof: {
@@ -100,6 +122,125 @@ async function loadTransaction(id) {
   return transaction
 }
 
+async function recordManualEntry({ payload, cashierId }) {
+  const customerName = payload.customerName?.trim().slice(0, 120) || null
+  const rawPhone = payload.customerPhone?.trim() || ''
+  const customerPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null
+
+  if (customerPhone && (customerPhone.length < 9 || customerPhone.length > 15)) {
+    throw ApiError.unprocessable('Nomor HP/WhatsApp harus terdiri dari 9 hingga 15 digit.')
+  }
+
+  const fulfillmentType = payload.fulfillmentType ?? 'PICKUP'
+  const address =
+    fulfillmentType === 'DELIVERY' ? payload.address?.trim().slice(0, 300) || null : null
+  const applyDeliveryFee =
+    fulfillmentType === 'DELIVERY' && (payload.includeDeliveryFee ?? true)
+  const notes = payload.notes?.trim().slice(0, 500) || null
+  const isSettled = payload.isSettled ?? true
+
+  // Entri yang belum lunas / belum selesai masuk antrean Pesanan, bukan Transaksi.
+  if (!isSettled) {
+    const order = await createOrder({
+      source: 'MANUAL',
+      customerName,
+      customerPhone: customerPhone || '',
+      address,
+      notes,
+      items: payload.items,
+      fulfillmentType,
+      paymentMethod: payload.paymentMethod,
+      createdById: cashierId,
+      allowOptionalCustomerFields: true,
+      includeDeliveryFee: applyDeliveryFee,
+    })
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: cashierId,
+        action: 'ORDER_CREATED_FROM_POS',
+        entityType: 'Order',
+        entityId: order.id,
+        metadata: {
+          orderNumber: order.orderNumber,
+          totalAmount: order.totalAmount,
+          fulfillmentType,
+        },
+      },
+    })
+
+    return { entryType: 'ORDER', order, transaction: null }
+  }
+
+  const catalogItems = await buildTransactionItems(payload.items)
+  const feeItem =
+    applyDeliveryFee && env.ORDER_DELIVERY_FEE > 0
+      ? [
+          {
+            productId: null,
+            productNameSnapshot: 'Ongkos kirim',
+            unitPriceSnapshot: env.ORDER_DELIVERY_FEE,
+            quantity: 1,
+            subtotal: env.ORDER_DELIVERY_FEE,
+          },
+        ]
+      : []
+  const items = [...catalogItems, ...feeItem]
+  const totalAmount = sumItems(items)
+  const now = new Date()
+  const transactionNumber = await generateTransactionNumber(jakartaDateKey(now))
+
+  const transaction = await prisma.$transaction(async (tx) => {
+    const customer = customerPhone
+      ? await tx.customer.upsert({
+          where: { phone: customerPhone },
+          update: {
+            ...(customerName ? { name: customerName } : {}),
+            ...(address ? { address } : {}),
+          },
+          create: {
+            phone: customerPhone,
+            name: customerName,
+            address,
+          },
+        })
+      : null
+
+    const created = await tx.transaction.create({
+      data: {
+        transactionNumber,
+        transactionAt: now,
+        cashierId,
+        customerId: customer?.id ?? null,
+        customerName: customerName ?? customer?.name ?? null,
+        customerPhone: customerPhone ?? null,
+        fulfillmentType,
+        address,
+        paymentMethod: payload.paymentMethod,
+        status: 'SELESAI',
+        totalAmount,
+        notes,
+        items: { create: items },
+      },
+      include: detailInclude,
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: cashierId,
+        action: 'TRANSACTION_CREATED',
+        entityType: 'Transaction',
+        entityId: created.id,
+        metadata: { transactionNumber, totalAmount, customerName },
+      },
+    })
+
+    return created
+  })
+
+  return { entryType: 'TRANSACTION', transaction, order: null }
+}
+
 export default router
 
 router.get(
@@ -124,7 +265,13 @@ router.get(
           : {}
         : { cashierId: req.auth.user.id }),
       ...(search
-        ? { transactionNumber: { startsWith: search.toUpperCase() } }
+        ? {
+            OR: [
+              { transactionNumber: { startsWith: search.toUpperCase() } },
+              { customerName: { contains: search, mode: 'insensitive' } },
+              { customerPhone: { contains: search } },
+            ],
+          }
         : {}),
       ...(status ? { status } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
@@ -164,40 +311,138 @@ router.get(
 )
 
 router.post(
+  '/transactions/parse-notes',
+  requireAuth,
+  uploadNotePhoto,
+  asyncHandler(async (req, res) => {
+    const products = await prisma.product.findMany({
+      where: { isActive: true },
+      orderBy: { createdAt: 'asc' },
+    })
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+
+    if (req.file) {
+      const buffer = await readUploadedFileBuffer(req.file)
+      if (!buffer || buffer.length === 0) {
+        throw ApiError.badRequest('Berkas foto catatan tidak dapat dibaca.')
+      }
+
+      const mime = req.file.mimetype || 'image/jpeg'
+      const base64DataUrl = `data:${mime};base64,${buffer.toString('base64')}`
+      const vision = await parseTransactionNotePhoto({ base64DataUrl, products })
+
+      if (!vision) {
+        if (rawText) {
+          const fallbackEntries = parseTransactionNoteLines(rawText, products)
+          res.json({
+            data: {
+              entries: fallbackEntries,
+              rawTranscript: rawText,
+              model: null,
+              source: 'TEXT',
+            },
+          })
+          return
+        }
+
+        throw ApiError.serviceUnavailable(
+          'Vision AI belum dapat membaca foto catatan saat ini. Pastikan Pengaturan Model AI aktif atau gunakan input teks cepat.',
+        )
+      }
+
+      let entries = normalizeVisionNoteEntries(vision.rawEntries, products)
+      if (entries.length === 0 && vision.rawTranscript) {
+        entries = parseTransactionNoteLines(vision.rawTranscript, products)
+      }
+
+      res.json({
+        data: {
+          entries,
+          rawTranscript: vision.rawTranscript,
+          model: vision.model,
+          source: 'VISION_PHOTO',
+          isReadableNote: vision.isReadableNote,
+        },
+      })
+      return
+    }
+
+    if (!rawText) {
+      throw ApiError.badRequest('Unggah foto catatan atau ketik teks transaksi yang ingin dibaca.')
+    }
+
+    const entries = parseTransactionNoteLines(rawText, products)
+    res.json({
+      data: {
+        entries,
+        rawTranscript: rawText,
+        model: null,
+        source: 'TEXT',
+      },
+    })
+  }),
+)
+
+router.post(
+  '/transactions/batch',
+  requireAuth,
+  validate(batchCreateSchema),
+  asyncHandler(async (req, res) => {
+    const results = []
+    const transactions = []
+    const orders = []
+
+    for (let index = 0; index < req.body.entries.length; index += 1) {
+      const result = await recordManualEntry({
+        payload: req.body.entries[index],
+        cashierId: req.auth.user.id,
+      })
+
+      if (result.entryType === 'ORDER') {
+        orders.push(result.order)
+        results.push({ index, entryType: 'ORDER', record: result.order })
+      } else {
+        transactions.push(result.transaction)
+        results.push({ index, entryType: 'TRANSACTION', record: result.transaction })
+      }
+    }
+
+    res.status(201).json({
+      data: {
+        entries: results,
+        transactions,
+        orders,
+        summary: {
+          totalCount: results.length,
+          transactionCount: transactions.length,
+          orderCount: orders.length,
+        },
+      },
+    })
+  }),
+)
+
+router.post(
   '/transactions',
   requireAuth,
   validate(createSchema),
   asyncHandler(async (req, res) => {
-    const items = await buildTransactionItems(req.body.items)
-    const totalAmount = sumItems(items)
-    const now = new Date()
-    const transactionNumber = await generateTransactionNumber(jakartaDateKey(now))
-
-    const transaction = await prisma.transaction.create({
-      data: {
-        transactionNumber,
-        transactionAt: now,
-        cashierId: req.auth.user.id,
-        paymentMethod: req.body.paymentMethod,
-        status: 'SELESAI',
-        totalAmount,
-        notes: req.body.notes?.trim() || null,
-        items: { create: items },
-      },
-      include: detailInclude,
+    const result = await recordManualEntry({
+      payload: req.body,
+      cashierId: req.auth.user.id,
     })
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: req.auth.user.id,
-        action: 'TRANSACTION_CREATED',
-        entityType: 'Transaction',
-        entityId: transaction.id,
-        metadata: { transactionNumber, totalAmount },
-      },
-    })
+    if (result.entryType === 'ORDER') {
+      res.status(201).json({
+        data: { ...result.order, entryType: 'ORDER' },
+      })
+      return
+    }
 
-    res.status(201).json({ data: transaction })
+    res.status(201).json({
+      data: { ...result.transaction, entryType: 'TRANSACTION' },
+    })
   }),
 )
 
@@ -221,11 +466,6 @@ router.post(
 
     if (!req.file) {
       throw ApiError.badRequest('Berkas bukti pembayaran wajib diunggah.')
-    }
-
-    if (transaction.paymentMethod !== 'NON_TUNAI') {
-      fs.rmSync(proofAbsolutePath(req.file.filename), { force: true })
-      throw ApiError.unprocessable('Bukti pembayaran hanya untuk transaksi non-tunai.')
     }
 
     if (transaction.status !== 'SELESAI') {
