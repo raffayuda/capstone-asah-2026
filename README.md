@@ -179,5 +179,7 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 ### 4. Pengujian & Dokumentasi Terkait
-- **Pengujian Otomatis:** `services/message-classifier` (`24` test `pytest` mencakup Intent NLP, Water Tabular/Vision, dan FAISS RAG), `backend/tests/` (`node --test`), serta `frontend` (`npm run build`).
-- **Dokumentasi Backend:** [backend/README.md](backend/README.md)
+- **Pengujian Otomatis:** `backend` (`86/86` tes di 24 suite `.test.js`), `services/message-classifier` (`24/24` tes `pytest`), serta `frontend` (`npm run build` / `2.213` modul).
+- **Panduan Penggunaan Aplikasi (PDF):** [`docs/Panduan_Penggunaan_Aplikasi_Tirta_Mandiri.pdf`](docs/Panduan_Penggunaan_Aplikasi_Tirta_Mandiri.pdf)
+- **Laporan Hasil Uji & Bukti Teknis:** [`docs/TEST-REPORT.md`](docs/TEST-REPORT.md) · [`docs/ORDER-FLOW.md`](docs/ORDER-FLOW.md) · [`docs/API.md`](docs/API.md)
+- **Dokumentasi Backend:** [`backend/README.md`](backend/README.md)

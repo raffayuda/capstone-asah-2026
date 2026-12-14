@@ -27,7 +27,6 @@ Autentikasi sesi dashboard memakai **Better Auth** (HTTP-only session cookie) pa
 | `GET` | `/api/public/faqs` | Daftar FAQ yang berstatus terbit |
 | `GET` | `/api/public/order-config` | Konfigurasi pesan online (`deliveryFee`, `maxDaysAhead`, status pembayaran SumoPod, `qrisMerchantName`, `hasCustomQris`, `qrisVersion`) |
 | `GET` | `/api/public/qris.png` | Menyajikan foto QRIS statis milik depot (dari DB jika dikustomisasi Owner, fallback `frontend/public/qris.png`) |
-| `POST` | `/api/public/delivery-eta` | Memprediksi estimasi waktu antar (menit) lewat ML `POST /predict-delivery-eta` + fallback |
 | `POST` | `/api/public/orders` | Membuat pesanan pelanggan baru (rate limited per IP); harga & subtotal dihitung di server |
 | `POST` | `/api/public/orders/lookup` | Melacak token akses pesanan dengan mencocokkan `orderNumber` + `customerPhone` |
 | `GET` | `/api/public/orders/:orderNumber?token=` | Detail & status terkini pesanan berbasis capability token |
@@ -53,6 +52,10 @@ Chatbot memakai **LangGraph `StateGraph`** (`START -> prepare_context -> agent <
 | `PATCH` | `/api/ai/settings` | `OWNER` | Ubah `model`, `temperature`, `maxTokens`, atau `systemPrompt` langsung di database |
 | `GET` | `/api/ai/models` | `OWNER` | Daftar model OpenRouter (`?search=`, `?limit=`) |
 | `POST` | `/api/ai/chat` | Pengguna login | Kirim pesan ke asisten staf (pesan maks **1.000 karakter**, `history` maks 20 item) |
+| `GET` | `/api/ai/history` | Pengguna login | Riwayat layanan Gen AI persisten dari tabel `AiInteractionLog` |
+| `GET/POST` | `/api/ai/rag/status`, `/api/ai/rag/reindex` | Pengguna login / `OWNER` | Status Vector DB FAISS (`IndexFlatIP`) dan sinkronisasi ulang indeks |
+| `GET/POST/DELETE` | `/api/ai/rag/documents` | Pengguna login / `OWNER` | Unggah dokumen PDF/TXT/MD/CSV atau teks untuk Knowledge Base RAG & hapus dokumen |
+| `GET` | `/api/ml/overview` | Pengguna login | Proxy status & ringkasan metrik 3 model ML dari layanan FastAPI |
 
 Contoh respons `POST /api/ai/chat` dan `POST /api/public/ai/chat`:
 
@@ -85,6 +88,8 @@ Contoh respons `POST /api/ai/chat` dan `POST /api/public/ai/chat`:
 | `GET` | `/api/orders/summary` | Pengguna login | Ringkasan jumlah pesanan per status/sumber |
 | `GET` | `/api/orders` | Pengguna login | Daftar pesanan berpaginasi & filter status/pencarian |
 | `GET` | `/api/orders/:id` | Pengguna login | Detail lengkap pesanan, item, riwayat event, dan bukti pembayaran |
+| `PATCH` | `/api/orders/:id` | Pengguna login | Edit item, jumlah, data pelanggan, penerimaan/ongkir, metode bayar, & catatan pesanan aktif |
+| `DELETE` | `/api/orders/:id` | Pengguna login | Hapus pesanan beserta item/event/buktinya (`SetNull` pada riwayat chat terkait) |
 | `PATCH` | `/api/orders/:id/status` | Pengguna login | Perbarui status pesanan (`BARU`, `DIKONFIRMASI`, `DIPROSES`, `SELESAI`, `DIBATALKAN`) |
 | `POST` | `/api/orders/:id/complete` | Pengguna login | Selesaikan pesanan dan konversi menjadi `Transaction` |
 | `POST` | `/api/orders/:id/cancel` | Pengguna login | Batalkan pesanan dengan catatan alasan |
@@ -122,8 +127,12 @@ Contoh respons `POST /api/ai/chat` dan `POST /api/public/ai/chat`:
 | `POST` | `/api/products` | `OWNER` | Tambah produk baru (`name`, `price`, `description?`, `isActive?`) |
 | `PATCH` | `/api/products/:id` | `OWNER` | Edit harga/status produk (tidak mengubah harga transaksi historis) |
 | `GET` | `/api/transactions` | Pengguna login | Daftar transaksi (`STAFF` hanya miliknya); filter `page`, `search`, `from`, `to`, `status`, `paymentMethod` |
-| `POST` | `/api/transactions` | Pengguna login | Buat transaksi kasir baru; total dihitung server |
+| `POST` | `/api/transactions` | Pengguna login | Buat transaksi kasir baru (lunas → `Transaction`, belum lunas → `Order`); total dihitung server |
+| `POST` | `/api/transactions/batch` | Pengguna login | Kirim antrean multi-entri kasir sekaligus (`entries[]`) dalam sekali submit |
+| `POST` | `/api/transactions/parse-notes` | Pengguna login | Parsing ketik cepat teks maupun scan foto catatan kasir lewat Vision AI OCR |
 | `GET` | `/api/transactions/:id` | Pemilik / `OWNER` | Detail satu transaksi |
+| `PATCH` | `/api/transactions/:id` | Pemilik / `OWNER` | Edit item, jumlah, pelanggan, penerimaan/ongkir, metode bayar, & catatan transaksi `SELESAI` |
+| `DELETE` | `/api/transactions/:id` | Pemilik / `OWNER` | Hapus transaksi secara permanen & lepas relasi pesanan terkait jika ada |
 | `POST` | `/api/transactions/:id/payment-proof` | Pemilik / `OWNER` | Unggah bukti transfer transaksi (`proof`, maks 5 MB) |
 | `GET` | `/api/transactions/:id/proof` | Pemilik / `OWNER` | Ambil gambar bukti transaksi |
 | `POST` | `/api/transactions/:id/cancel` | Pemilik / `OWNER` | Batalkan transaksi (`reason` min 5 karakter) |
@@ -158,6 +167,7 @@ Contoh respons `POST /api/ai/chat` dan `POST /api/public/ai/chat`:
 |---|---|---|---|
 | `GET/POST` | `/api/whatsapp/webhook` | Rahasia `?token=` | Verifikasi & penerimaan pesan masuk Fonnte (`404` bila `WA_WEBHOOK_SECRET` kosong) |
 | `GET` | `/api/whatsapp/status` | Pengguna login | Status koneksi Fonnte, mode balasan (`rules`/`ai`), & kesiapan webhook |
+| `PATCH` | `/api/whatsapp/settings` | `OWNER` | Ubah sakelar aktif/nonaktif Bot WhatsApp, `replyMode`, & `autoOrder` |
 | `GET/POST` | `/api/whatsapp/orders` | Pengguna login | Antrean & input draf pesanan WhatsApp |
 | `GET/PATCH` | `/api/whatsapp/orders/:id` | Pengguna login | Detail & edit draf pesanan WhatsApp |
 | `POST` | `/api/whatsapp/orders/:id/convert` | Pengguna login | Konversi draf pesanan WhatsApp menjadi `Transaction` |
@@ -167,6 +177,7 @@ Contoh respons `POST /api/ai/chat` dan `POST /api/public/ai/chat`:
 | `POST` | `/api/whatsapp/send` | Pengguna login | Kirim pesan balasan manual (mengaktifkan *human handover* sementara) |
 | `POST` | `/api/telegram/webhook` | Header Secret Token | Penerimaan update Telegram (`x-telegram-bot-api-secret-token`) |
 | `GET` | `/api/telegram/status` | Pengguna login | Info bot aktif (`getMe`), mode balasan, & status webhook |
+| `PATCH` | `/api/telegram/settings` | `OWNER` | Ubah sakelar aktif/nonaktif Bot Telegram, `replyMode`, & `autoOrder` |
 | `GET` | `/api/telegram/messages` | Pengguna login | Log riwayat percakapan Telegram |
 | `GET` | `/api/telegram/messages/:id/media` | Pengguna login | Ambil foto lampiran bukti transfer dari Telegram |
 | `POST` | `/api/telegram/send` | Pengguna login | Kirim pesan teks manual ke `chatId` pelanggan |

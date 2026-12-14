@@ -263,100 +263,112 @@ export function TransaksiList() {
             </div>
           }
         >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nomor Transaksi</TableHead>
-                <TableHead>Waktu</TableHead>
-                <TableHead>Pelanggan</TableHead>
-                <TableHead>Petugas</TableHead>
-                <TableHead>Pembayaran</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Bukti</TableHead>
-                <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">Aksi</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((transaction) => (
-                <TableRow key={transaction.id}>
-                  <TableCell className="font-medium text-slate-900">
-                    <Link
-                      to={`/dashboard/transaksi/${transaction.id}`}
-                      className="hover:text-brand-600 hover:underline"
-                    >
-                      {transaction.transactionNumber}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-slate-500">
-                    {formatDateTime(transaction.transactionAt)}
-                  </TableCell>
-                  <TableCell className="text-slate-600">
-                    <p className="font-medium text-slate-800">
-                      {transaction.customerName || '-'}
-                    </p>
-                    {(transaction.customerPhone || transaction.fulfillmentType === 'DELIVERY') && (
-                      <p className="text-xs text-slate-400">
-                        {[
-                          transaction.customerPhone,
-                          transaction.fulfillmentType === 'DELIVERY' ? 'Diantar' : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-slate-600">
-                    {transaction.cashier?.name || '-'}
-                  </TableCell>
-                  <TableCell>
-                    <PaymentMethodBadge method={transaction.paymentMethod} />
-                  </TableCell>
-                  <TableCell>
-                    <TransactionStatusBadge status={transaction.status} />
-                  </TableCell>
-                  <TableCell>
-                    <VerificationStatusBadge
-                      status={(transaction.proof || transaction.paymentProof)?.verificationStatus}
-                    />
-                  </TableCell>
-                  <TableCell className="text-right font-semibold text-slate-900">
-                    {formatRupiah(transaction.totalAmount)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="inline-flex items-center justify-end gap-1">
-                      <Button asChild size="sm" variant="outline">
-                        <Link to={`/dashboard/transaksi/${transaction.id}`}>
-                          <Eye className="size-3.5" aria-hidden="true" />
-                          Detail
-                        </Link>
-                      </Button>
-                      {transaction.status === 'SELESAI' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`Edit ${transaction.transactionNumber}`}
-                          onClick={() => setEditingTx(transaction)}
-                        >
-                          <Pencil className="size-3.5" aria-hidden="true" />
-                          Edit
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                        aria-label={`Hapus ${transaction.transactionNumber}`}
-                        onClick={() => setDeletingTx(transaction)}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </TableCell>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nomor Transaksi</TableHead>
+                  <TableHead>Waktu</TableHead>
+                  <TableHead>Pelanggan</TableHead>
+                  <TableHead className="hidden xl:table-cell">Petugas</TableHead>
+                  <TableHead>Pembayaran</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Bukti</TableHead>
+                  <TableHead className="text-right">Total</TableHead>
+                  <TableHead className="text-right">Aksi</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {items.map((transaction) => (
+                  <TableRow key={transaction.id}>
+                    <TableCell className="whitespace-nowrap font-medium text-slate-900">
+                      <Link
+                        to={`/dashboard/transaksi/${transaction.id}`}
+                        className="hover:text-brand-600 hover:underline"
+                      >
+                        {transaction.transactionNumber}
+                      </Link>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-slate-500">
+                      {formatDateTime(transaction.transactionAt)}
+                    </TableCell>
+                    <TableCell className="text-slate-600">
+                      <p className="font-medium text-slate-800">
+                        {transaction.customerName || '-'}
+                      </p>
+                      {(transaction.customerPhone || transaction.fulfillmentType === 'DELIVERY') && (
+                        <p className="text-xs text-slate-400">
+                          {[
+                            transaction.customerPhone,
+                            transaction.fulfillmentType === 'DELIVERY' ? 'Diantar' : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden xl:table-cell text-slate-600">
+                      {transaction.cashier?.name || '-'}
+                    </TableCell>
+                    <TableCell>
+                      <PaymentMethodBadge method={transaction.paymentMethod} />
+                    </TableCell>
+                    <TableCell>
+                      <TransactionStatusBadge status={transaction.status} />
+                    </TableCell>
+                    <TableCell>
+                      <VerificationStatusBadge
+                        status={(transaction.proof || transaction.paymentProof)?.verificationStatus}
+                      />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right font-semibold text-slate-900">
+                      {formatRupiah(transaction.totalAmount)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          asChild
+                          size="icon"
+                          variant="outline"
+                          className="h-8 w-8"
+                          title="Lihat detail transaksi"
+                        >
+                          <Link
+                            to={`/dashboard/transaksi/${transaction.id}`}
+                            aria-label={`Detail ${transaction.transactionNumber}`}
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />
+                          </Link>
+                        </Button>
+                        {transaction.status === 'SELESAI' && (
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="h-8 w-8"
+                            title="Edit transaksi"
+                            aria-label={`Edit ${transaction.transactionNumber}`}
+                            onClick={() => setEditingTx(transaction)}
+                          >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        )}
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-700"
+                          title="Hapus transaksi"
+                          aria-label={`Hapus ${transaction.transactionNumber}`}
+                          onClick={() => setDeletingTx(transaction)}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
 
           <Pagination
             page={page}

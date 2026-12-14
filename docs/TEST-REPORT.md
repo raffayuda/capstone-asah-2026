@@ -6,21 +6,21 @@ Dokumen ini menyajikan bukti hasil pengujian yang mudah dibaca oleh penguji maup
 
 ## Ringkasan Eksekusi Terakhir
 
-Pengujian penuh backend (`78/78`) dan build frontend (`2.211` modul) dijalankan ulang setelah implementasi kontrol sakelar aktif/nonaktif Bot WhatsApp & Telegram:
+Pengujian penuh backend (**`86/86`** di `24` sub-suite / `11` berkas `.test.js`), layanan ML/NLP Python (**`24/24`**), dan build produksi frontend (**`2.213`** modul) dijalankan ulang setelah migrasi domain `https://tirta-mandiri.boday.web.id` serta implementasi lengkap CRUD Detail/Edit/Hapus pada Transaksi & Pesanan:
 
 | Lapisan Pengujian | Perintah Eksekusi | Hasil | Cakupan |
 |---|---|---|---|
-| **Backend REST API & AI** | `cd backend && npm test` | **78 / 78 Lulus (0 gagal, 0 skip)** — 20 suite (`204,0 dtk`) | Autentikasi, Transaksi POS, Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram + **Sakelar Aktif/Nonaktif Dinamis**, LangGraph Agent, **RAG Dokumen (PDF/TXT + Chunking + Embedding + FAISS + DB Fallback)**, **AI History DB (`AiInteractionLog`)**, Vision AI, ML Proxy (`/api/ml/overview`) |
-| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **25 / 25 Lulus (0 gagal, 0 skip)** (`6,44 dtk`, run sebelumnya; tidak ada perubahan Python) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), 3 model Depot ML (`/depot-model-info`, `/predict-delivery-eta`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
-| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`3,54 dtk`)** — `2.211` modul | Kompilasi Vite + React 19 + Tailwind (termasuk kontrol sakelar bot di `/dashboard/pengaturan-ai`, `/dashboard/telegram`, `/dashboard/pesanan`) |
+| **Backend REST API & AI** | `cd backend && npm test` | **86 / 86 Lulus (0 gagal, 0 skip)** — 24 suite (`217,3 dtk`) | Autentikasi, Origin/CORS & Domain Produksi, Transaksi POS (Batch, Ketik Cepat, Scan Catatan Vision AI, **Edit & Hapus**), Pesanan (**Edit, Hapus**, Konversi), Laporan & `.xlsx`, QRIS Statis, SumoPod Sandbox, Bot WA & Telegram + Sakelar ON/OFF, LangGraph Agent, **RAG Dokumen (PDF/TXT + FAISS + DB Fallback)**, `AiInteractionLog`, Vision AI, ML Proxy |
+| **Layanan ML & NLP Python** | `cd services/message-classifier && pytest -v` | **24 / 24 Lulus (0 gagal, 0 skip)** (`7,86 dtk`) | Root `/`, kontrak FastAPI (`/health`, `/model-info`, `/classify`), model Depot ML (`/depot-model-info`, `/predict-water-quality`, `Water Vision Logistic Regression via cross_dataset_mean_macro_f1`), **FAISS Vector DB (`/rag/status`, `/rag/sync`, `/rag/search`)** |
+| **Build Produksi Frontend** | `cd frontend && npm run build` | **Sukses (`0,80 dtk`)** — `2.213` modul | Kompilasi Vite + React 19 + Tailwind (termasuk modal Edit/Hapus Transaksi & Pesanan, Kasir POS Batch/OCR, kontrol sakelar bot, & dasbor 3 model ML) |
 | **Evaluasi Guardrail Chatbot OOD** | `respondToMessage` (`LangGraph + OpenRouter`) | **10 / 10 Ditolak Sopan** | Uji 10 pertanyaan di luar domain depot air minum |
-| **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | Halaman web & dashboard owner, OpenAPI `/docs` 6 endpoint, dan dashboard evaluasi 4 model Streamlit |
+| **Integrasi Produksi Live** | `Vercel`, `Render`, `Streamlit Cloud` | **Semua Aktif (`200 OK`)** | `https://tirta-mandiri.boday.web.id`, OpenAPI `/docs` di Render, dan dashboard evaluasi 3 model Streamlit |
 
 ---
 
 ## Transaksi, Peran, dan Laporan Excel
 
-- **Hasil Uji:** **16 / 16 Lulus** (5 suite di [`backend/tests/api.test.js`](../backend/tests/api.test.js))
+- **Hasil Uji:** **16 / 16 Lulus** (`api.test.js`), **3 / 3 Lulus** (`transactions-batch.test.js`), & **4 / 4 Lulus** (`crud-domain.test.js` — Detail/Edit/Hapus Transaksi & Pesanan + Origin Produksi)
 - **Apa yang Dibuktikan:**
   1. Login pemilik/kasir via Better Auth berhasil; endpoint privat menolak akses tanpa sesi (`401`); kasir ditolak (`403`) saat membuka laporan Owner; akun nonaktif ditolak login; `trustedOrigins` frontend terverifikasi.
   2. Total transaksi **selalu dihitung di server** dari harga katalog aktif (angka manipulatif dari klien diabaikan), produk nonaktif ditolak (`422`), perubahan harga produk baru tidak merusak riwayat transaksi lama, kasir tidak bisa membaca transaksi milik kasir lain, berkas bukti non-gambar ditolak, dan transaksi yang dibatalkan keluar dari agregasi omzet.
@@ -53,7 +53,7 @@ Pengujian penuh backend (`78/78`) dan build frontend (`2.211` modul) dijalankan 
 
 ---
 
-## Bot WhatsApp dan Telegram Omnichannel
+## Bot WhatsApp dan Telegram Terintegrasi
 
 - **Hasil Uji WhatsApp & Rule Engine:** **23 / 23 Lulus** (6 suite di [`backend/tests/whatsapp.test.js`](../backend/tests/whatsapp.test.js))
 - **Hasil Uji Kontrol Aktif/Nonaktif Bot WA & Telegram:** **5 / 5 Lulus** ([`backend/tests/bot-settings.test.js`](../backend/tests/bot-settings.test.js))
@@ -79,15 +79,14 @@ Pengujian penuh backend (`78/78`) dan build frontend (`2.211` modul) dijalankan 
 
 ## Layanan ML FastAPI dan Build Web
 
-- **Hasil Uji Pytest Layanan Model:** **25 / 25 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
+- **Hasil Uji Pytest Layanan Model:** **24 / 24 Lulus** ([`capstone-asah-2026-model/tests/`](https://github.com/raffayuda/capstone-asah-2026-model/tree/main/tests))
   - `tests/test_api.py` (`14/14`): `GET /` (overview API), `/health`, `/model-info`, `/classify` pada ke-6 kategori label, penolakan input kosong/spasi/`>500` char/`422`, dan respons `503` bila model hilang.
-  - `tests/test_depot_ml.py` (`3/3`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi, `selection_criterion: cross_dataset_mean_macro_f1`, `cross_dataset_metrics`, & `similarity_audit` aktif), `/predict-delivery-eta` (jarak jauh+hujan+macet menghasilkan menit lebih tinggi dari jarak dekat+cerah), dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
+  - `tests/test_depot_ml.py` (`2/2`): `/depot-model-info` (konfirmasi backbone `mobilenet_v3_small+color` `596` dimensi, `selection_criterion: cross_dataset_mean_macro_f1`, `cross_dataset_metrics`, & `similarity_audit` aktif) dan `/predict-water-quality` (prediksi gabungan tabular + PNG menghasilkan status `AMAN`).
   - `tests/test_model_service.py` (`7/7`): Validasi threshold (`0.60`, `0.999`, `0.0`), pengurutan alternatif, dan normalisasi input.
   - `tests/test_rag.py` (`1/1`): Siklus lengkap FAISS `IndexFlatIP` (`/rag/status`, `/rag/sync`, `/rag/search` kosinus, filter `source_types`, validasi dimensi `400`, reset kosong).
-- **Uji Panggilan Live Production Render (`https://capstone-asah-2026-model.onrender.com`):**
-  - `GET /health` -> `{"status": "ok", "model_loaded": true, "model_version": "0.1.0", "depot_models_loaded": {"delivery_eta": true, "water_tabular": true, "water_image": true}}`
+- **Contoh Panggilan Layanan ML (`FastAPI`):**
+  - `GET /health` -> `{"status": "ok", "model_loaded": true, "model_version": "0.1.0", "depot_models_loaded": {"water_tabular": true, "water_image": true}}`
   - `POST /classify` (`"mau pesan 3 galon 19L antar ke jl merdeka bayar qris"`) -> `label: "pemesanan"`, `confidence: 0.8386`, `needs_clarification: false`
-  - `POST /predict-delivery-eta` (`distance_km: 4.5, weather: "Clear", traffic_level: "Medium", time_of_day: "Morning", vehicle_type: "Scooter"`) -> `estimated_minutes: 28` (rentang `22–34` mnt, model `ridge`, MAE `6.1`)
   - `POST /predict-water-quality` (`ph: 7.2, tds_ppm: 45` + foto `test/Clean-samples/29.jpg`) -> `risk_status: "AMAN"`, `image_prediction.visual_label: "CLEAN"` (`clean_probability: 0.972`)
 
 ---
@@ -96,19 +95,21 @@ Pengujian penuh backend (`78/78`) dan build frontend (`2.211` modul) dijalankan 
 
 Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `Render`, dan `Streamlit Community Cloud`):
 
-### 1. Website Publik & Pemesanan Online dengan Prediksi Delivery ETA ML
+### 1. Website Publik & Pemesanan Online
 ![Halaman Beranda](evidence/web-beranda.png)
-![Form Pesan Online dan Estimasi ETA ML](evidence/web-pesan.png)
+![Form Pesan Online](evidence/web-pesan.png)
 
 ### 2. Dashboard Owner: Pengelolaan Foto QRIS Statis & Asisten Kualitas Air (ML + Vision AI)
 ![Kelola Foto QRIS Statis](evidence/dashboard-qris.png)
 ![Kualitas Air dan Filter RO](evidence/dashboard-kualitas-air.png)
 
-### 3. Bot Telegram Omnichannel (Kirim QRIS + Terima Bukti Foto) & Laporan Ekspor Excel
+### 3. Kasir POS, Transaksi/Pesanan CRUD, Bot Telegram & Laporan Ekspor Excel
+![Kasir POS Ketik Cepat dan Batch](evidence/dashboard-kasir-pos.png)
+![Daftar Transaksi Detail Edit Hapus](evidence/dashboard-transaksi-crud.png)
 ![Dashboard Bot Telegram](evidence/dashboard-telegram.png)
 ![Dashboard Laporan dan Ekspor Excel](evidence/dashboard-laporan.png)
 
-### 4. Layanan FastAPI Swagger Live (Render) & Dashboard Evaluasi 4 Model (Streamlit Cloud)
+### 4. Layanan FastAPI Swagger Live (Render) & Dashboard Evaluasi 3 Model (Streamlit Cloud)
 ![Swagger OpenAPI Render](evidence/render-swagger.png)
 ![Dashboard Data Science Streamlit Cloud](evidence/streamlit-dashboard.png)
 
@@ -116,7 +117,7 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 
 ## Log Eksekusi Terminal Verbatim
 
-### Backend Node.js (`npm test` — 78 / 78 Lulus, 20 Suite)
+### Backend Node.js (`npm test` — 86 / 86 Lulus, 24 Suite / 11 Berkas Uji)
 
 ```text
 > tirta-mandiri-backend@0.2.0 test
@@ -133,27 +134,31 @@ Seluruh gambar di bawah diambil langsung dari layanan produksi live (`Vercel`, `
 ▶ laporan (2/2 lulus — termasuk ekspor Excel .xlsx valid PK)
 ▶ informasi depot (1/1 lulus)
 ▶ Kontrol aktif/nonaktif Bot WhatsApp & Telegram (5/5 lulus)
-▶ Delivery ETA, Water Quality, & Telegram Bot (5/5 lulus)
+▶ helper origin & migrasi domain produksi (2/2 lulus)
+▶ CRUD detail, edit, dan hapus Transaksi (1/1 lulus)
+▶ CRUD detail, edit, dan hapus Pesanan (1/1 lulus)
+▶ Water Quality & Telegram Bot (4/4 lulus)
 ▶ SumoPod QRIS Sandbox Payment (6/6 lulus)
+▶ Input catatan cepat & batch Transaksi/Pesanan (3/3 lulus)
 ▶ Vision AI Helper (Water Inspection & Payment Proof OCR) (5/5 lulus)
-▶ penguraian pesan menjadi draf (5/5 lulus)
+▶ penguraian pesan menjadi draf (6/6 lulus)
 ▶ webhook WhatsApp (4/4 lulus)
 ▶ pesanan WhatsApp di dashboard (5/5 lulus)
 ▶ pesan WhatsApp (3/3 lulus)
 ▶ penentuan maksud & balasan aturan (4/4 lulus)
-▶ human handover & continuous order extraction (2/2 lulus)
+▶ human handover & continuous order extraction (3/3 lulus)
 
-ℹ tests 78
-ℹ suites 20
-ℹ pass 78
+ℹ tests 86
+ℹ suites 24
+ℹ pass 86
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 204025.0984
+ℹ duration_ms 217318.7837
 ```
 
-### Python ML & NLP Service (`pytest -v` — 25 / 25 Lulus)
+### Python ML & NLP Service (`pytest -v` — 24 / 24 Lulus)
 
 ```text
 ============================= test session starts =============================
@@ -162,14 +167,14 @@ rootdir: C:\mycode\capstone-dicoding\services\message-classifier
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.15.1, platformdirs-4.14.9
-collected 25 items
+collected 24 items
 
-tests\test_api.py ..............                                         [ 56%]
-tests\test_depot_ml.py ...                                               [ 68%]
-tests\test_model_service.py .......                                      [ 96%]
+tests\test_api.py ..............                                         [ 58%]
+tests\test_depot_ml.py ..                                                [ 66%]
+tests\test_model_service.py .......                                      [ 95%]
 tests\test_rag.py .                                                      [100%]
 
-============================= 25 passed in 6.44s ==============================
+============================= 24 passed in 7.86s ==============================
 ```
 
 ### Frontend Web Build (`vite build`)
@@ -180,9 +185,9 @@ tests\test_rag.py .                                                      [100%]
 
 vite v8.3.4 building client environment for production...
 transforming...
-✓ 2211 modules transformed.
+✓ 2213 modules transformed.
 dist/index.html                                                       1.00 kB │ gzip:   0.49 kB
-dist/assets/index-B-_8n1HC.css                                       90.00 kB │ gzip:  26.82 kB
-dist/assets/index-BQeuOPEv.js                                     1,050.05 kB │ gzip: 308.24 kB
-✓ built in 3.54s
+dist/assets/index-By3OJGtf.css                                       91.65 kB │ gzip:  27.05 kB
+dist/assets/index-BYsuH9mS.js                                     1,097.22 kB │ gzip: 321.05 kB
+✓ built in 799ms
 ```

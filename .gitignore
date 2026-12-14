@@ -7,6 +7,8 @@ services/*
 /PRD_APP.md
 /PRD_CAPSTONE.md
 /PROMPT-MODEL.md
+/_drafts/
+/Slide_Presentasi_Tirta_Mandiri.*
 
 .vercel
 .env*

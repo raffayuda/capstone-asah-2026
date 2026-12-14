@@ -4,7 +4,7 @@ Proyek **Depot Air Minum Tirta Mandiri** dideploy terpisah ke tiga platform agar
 
 | Komponen | Repo Sumber | Platform Target | URL Produksi Saat Ini |
 |---|---|---|---|
-| **Web Frontend + Backend Express API** | [`raffayuda/capstone-asah-2026`](https://github.com/raffayuda/capstone-asah-2026) | **Vercel** (Node.js Serverless + Static SPA) + PostgreSQL (Prisma DB) | `https://capstone-asah-2026.vercel.app` |
+| **Web Frontend + Backend Express API** | [`raffayuda/capstone-asah-2026`](https://github.com/raffayuda/capstone-asah-2026) | **Vercel** (Node.js Serverless + Static SPA) + PostgreSQL (Prisma DB) | `https://tirta-mandiri.boday.web.id` (alias: `https://capstone-asah-2026.vercel.app`) |
 | **Layanan AI & Machine Learning (FastAPI)** | [`raffayuda/capstone-asah-2026-model`](https://github.com/raffayuda/capstone-asah-2026-model) (`services/message-classifier/`) | **Render** (Python 3.11 Web Service) | `https://capstone-asah-2026-model.onrender.com` |
 | **Dashboard Evaluasi Data Science** | [`raffayuda/tirta-mandiri-capstone-streamlit`](https://github.com/raffayuda/tirta-mandiri-capstone-streamlit) (`streamlit-dashboard/`) | **Streamlit Community Cloud** | `https://tirta-mandiri-capstone-app-mhcmxteh7hpcbt6ev7fy6p.streamlit.app` |
 
@@ -17,12 +17,12 @@ Proyek **Depot Air Minum Tirta Mandiri** dideploy terpisah ke tiga platform agar
    ```bash
    pip install -r requirements.txt && python -m src.train
    ```
-   Perintah ini otomatis menginstal dependensi (`fastapi`, `scikit-learn`, `onnxruntime`, `pillow`, dll.) sekaligus melatih **4 model** (`classifier.joblib`, `delivery_eta.joblib`, `water_tabular.joblib`, `water_image.joblib` di atas `models/mobilenet_v3_small.onnx`).
+   Perintah ini otomatis menginstal dependensi (`fastapi`, `scikit-learn`, `onnxruntime`, `pillow`, dll.) sekaligus melatih **3 model** (`classifier.joblib`, `water_tabular.joblib`, `water_image.joblib` di atas `models/mobilenet_v3_small.onnx`).
 3. **Start Command:**
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port $PORT
    ```
-4. **Health Check Path:** `/health` (akan mengembalikan `model_loaded: true` serta `depot_models_loaded` yang ketiga nilainya `true`).
+4. **Health Check Path:** `/health` (akan mengembalikan `model_loaded: true` serta `depot_models_loaded` untuk `water_tabular` & `water_image` yang bernilai `true`).
 5. Uji OpenAPI Swagger publik di `https://<service-render>.onrender.com/docs`.
 
 ---
@@ -37,7 +37,7 @@ Struktur monorepo yang dipakai Vercel (diatur melalui [vercel.json](../vercel.js
 ### Langkah Deploy di Vercel
 
 1. Import repo `raffayuda/capstone-asah-2026` di Vercel dengan **Framework Preset: Other** (konfigurasi build dan rewrites dibaca otomatis dari `vercel.json`).
-2. Siapkan database PostgreSQL terkelola (Neon / Supabase / Prisma Postgres) lalu dorong skema dari mesin lokal atau CI:
+2. Siapkan database PostgreSQL terkelola (**Prisma Postgres** / PostgreSQL lainnya) lalu dorong skema dari mesin lokal atau CI:
    ```bash
    cd backend
    npx prisma generate
@@ -51,14 +51,14 @@ Struktur monorepo yang dipakai Vercel (diatur melalui [vercel.json](../vercel.js
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | String koneksi PostgreSQL + SSL (`?sslmode=require`) |
 | `BETTER_AUTH_SECRET` | String acak >= 32 karakter (`openssl rand -hex 32`) |
-| `BETTER_AUTH_URL` | `https://capstone-asah-2026.vercel.app` |
-| `CLIENT_ORIGIN` | `https://capstone-asah-2026.vercel.app` |
+| `BETTER_AUTH_URL` | `https://tirta-mandiri.boday.web.id` |
+| `CLIENT_ORIGIN` | `https://tirta-mandiri.boday.web.id,https://capstone-asah-2026.vercel.app` |
 | `AI_SERVICE_URL` | `https://capstone-asah-2026-model.onrender.com` |
 | `ML_SERVICE_URL` | `https://capstone-asah-2026-model.onrender.com` (opsional, otomatis fallback ke `AI_SERVICE_URL` bila kosong) |
 | `OPENROUTER_API_KEY` | Kunci API OpenRouter untuk chatbot LangGraph & Vision AI |
 | `OPENROUTER_MODEL` | Contoh: `openrouter/auto` atau model pilihan Owner di dashboard |
 | `OPENROUTER_VISION_MODEL` | Contoh model vision di OpenRouter |
-| `OPENROUTER_APP_URL` | `https://capstone-asah-2026.vercel.app` |
+| `OPENROUTER_APP_URL` | `https://tirta-mandiri.boday.web.id` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_ENABLED`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_REPLY_MODE` | Konfigurasi bot Telegram (opsional) |
 | `FONNTE_TOKEN`, `WA_BOT_ENABLED`, `WA_WEBHOOK_SECRET`, `WA_REPLY_MODE` | Konfigurasi bot WhatsApp Fonnte (opsional) |
 | `SUMOPOD_API_KEY`, `SUMOPOD_WEBHOOK_TOKEN`, `SUMOPOD_WEBHOOK_SECRET` | Konfigurasi payment gateway QRIS SumoPod (opsional) |

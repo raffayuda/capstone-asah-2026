@@ -1,10 +1,10 @@
-# Alur Pemesanan Pelanggan, Pembayaran QRIS, & Prediksi ETA
+# Alur Pemesanan Pelanggan & Pembayaran QRIS
 
 Dokumen ini merangkum siklus hidup lengkap pesanan di **Depot Air Minum Tirta Mandiri**, dari masuknya pesanan hingga selesai menjadi transaksi keuangan resmi.
 
 ---
 
-## 1. Sumber Masuk Pesanan (Omnichannel)
+## 1. Sumber Masuk Pesanan (Web, WhatsApp, Telegram & Kasir)
 
 Semua saluran bermuara pada model `Order` yang sama di PostgreSQL:
 
@@ -18,16 +18,7 @@ Semua saluran bermuara pada model `Order` yang sama di PostgreSQL:
 
 ---
 
-## 2. Estimasi Waktu Pengantaran (ML Delivery ETA)
-
-Untuk pesanan `DELIVERY`:
-1. Frontend atau Agen LangGraph memanggil `POST /api/public/delivery-eta` (atau tool `estimate_delivery_eta`) dengan parameter jarak (`distanceKm`), kondisi cuaca (`Clear`, `Rainy`, `Foggy`, `Windy`, `Snowy`), perkiraan waktu/lalu lintas, kendaraan, dan jumlah galon.
-2. Backend meneruskan permintaan ke layanan FastAPI **`POST /predict-delivery-eta`** yang memakai model **Ridge Regression** (MAE `6.068` menit).
-3. Apabila layanan ML eksternal belum aktif/timeout, backend otomatis memakai formula fallback deterministik berbasis jarak dan beban kuantitas agar layanan pemesanan tetap responsif.
-
----
-
-## 3. Status Pesanan & Siklus Hidup
+## 2. Status Pesanan & Siklus Hidup
 
 ```text
 BARU ──▶ DIKONFIRMASI ──▶ DIPROSES ──▶ SELESAI ──▶ (otomatis dibuat/ditautkan Transaction)
@@ -35,13 +26,14 @@ BARU ──▶ DIKONFIRMASI ──▶ DIPROSES ──▶ SELESAI ──▶ (otom
  └────────────┴──────────────┴──────────▶ DIBATALKAN (mencatat reason, tidak masuk omzet)
 ```
 
-Setiap perubahan status:
+Setiap perubahan dan pembaruan detail (`BARU`, `DIKONFIRMASI`, `DIPROSES`, `PESANAN_DIUBAH`, `SELESAI`, `DIBATALKAN`):
 - Tercatat pada riwayat `OrderEvent` (aktor `CUSTOMER`, `STAFF`, atau `SYSTEM`).
-- Memicu notifikasi status keluar ke pelanggan (`src/lib/order-notify.js`) lewat Telegram (jika pesanan berasal dari Telegram atau `ORDER_NOTIFY_TELEGRAM=true`) dan/atau WhatsApp (jika `FONNTE_TOKEN` dikonfigurasi).
+- Memicu notifikasi status keluar ke pelanggan (`src/lib/order-notify.js`) melalui domain produksi `https://tirta-mandiri.boday.web.id` lewat Telegram (jika pesanan berasal dari Telegram atau `ORDER_NOTIFY_TELEGRAM=true`) dan/atau WhatsApp (jika `FONNTE_TOKEN` dikonfigurasi).
+- Pesanan aktif dapat diedit (`PATCH /api/orders/:id`) maupun dihapus (`DELETE /api/orders/:id`) langsung dari daftar maupun detail pesanan di dashboard.
 
 ---
 
-## 4. Pembayaran: Tunai (COD), QRIS Statis Kustom, & Opsional SumoPod
+## 3. Pembayaran: Tunai (COD), QRIS Statis Kustom, & Opsional SumoPod
 
 Pelanggan memilih `TUNAI` (bayar di tempat) atau `NON_TUNAI`:
 
@@ -54,7 +46,7 @@ Pelanggan memilih `TUNAI` (bayar di tempat) atau `NON_TUNAI`:
 
 ---
 
-## 5. Unggah Bukti Transfer & Asisten Vision AI (OCR)
+## 4. Unggah Bukti Transfer & Asisten Vision AI (OCR)
 
 Untuk pembayaran `NON_TUNAI` via transfer/QRIS statis:
 1. Pelanggan mengunggah foto bukti transfer (JPEG/PNG/WebP, maks 5 MB) lewat halaman status `/pesanan-status` atau langsung mengirim foto di chat **Telegram** / **WhatsApp**.
@@ -68,7 +60,7 @@ Untuk pembayaran `NON_TUNAI` via transfer/QRIS statis:
 
 ---
 
-## 6. Pesanan Ulang & Langganan
+## 5. Pesanan Ulang & Langganan
 
 Dari halaman status pesanan (`/pesanan-status?token=...`):
 - **Pesan Lagi:** `POST /api/public/orders/:orderNumber/repeat` menyalin item pesanan lama, namun **menghitung ulang seluruh harga dan ongkir dari katalog aktif saat ini**.
@@ -76,8 +68,8 @@ Dari halaman status pesanan (`/pesanan-status?token=...`):
 
 ---
 
-## 7. Aturan Keamanan & Bisnis yang Dijaga
+## 6. Aturan Keamanan & Bisnis yang Dijaga
 
 - **Harga dan total dihitung 100% di server** dari katalog database; angka harga dari klien/chat tidak pernah dipercaya mentah-mentah.
 - **Pelindungan privasi pelanggan:** Halaman status memakai `accessToken` acak (capability token) pada query `?token=`; pencarian publik (`/public/orders/lookup`) mewajibkan kecocokan pasangan `orderNumber` + `customerPhone`.
-- **Ongkos kirim rupiah vs ETA ML:** Ongkos kirim dalam rupiah (`ORDER_DELIVERY_FEE`, bawaan `Rp 5.000` khusus `DELIVERY`) dikendalikan server secara konsisten, sementara estimasi waktu tempuh dalam **menit** dihitung oleh model Machine Learning (`Ridge`).
+- **Ongkos kirim server-side:** Ongkos kirim dalam rupiah (`ORDER_DELIVERY_FEE`, bawaan `Rp 5.000` khusus `DELIVERY`) dikendalikan penuh di server secara konsisten.

@@ -1,4 +1,4 @@
-# Panduan Setup Bot WhatsApp & Telegram Omnichannel
+# Panduan Setup Bot WhatsApp & Telegram Terintegrasi
 
 Depot Air Minum Tirta Mandiri mendukung **dua kanal chat pelanggan** terintegrasi:
 1. **Telegram Bot** (`TELEGRAM_BOT_TOKEN`) — mendukung penuh pengiriman foto barcode QRIS dan penerimaan foto bukti bayar secara gratis via Telegram Bot API.
@@ -21,7 +21,7 @@ Pesan Masuk Pelanggan (WhatsApp / Telegram)
    │      └──► Klasifikasi Intent (AI_SERVICE_URL) + pencocokan rule harga/jam/FAQ dari DB
    │
    └── Mode `ai` (Agentic Chatbot)
-          └──► LangGraph StateGraph (OpenRouter + 5 Tools: katalog, air, ETA ML, status order, buat draf)
+          └──► LangGraph StateGraph (OpenRouter + 4 Tools: katalog, kualitas air, status order, buat draf)
 ```
 
 ---
@@ -54,7 +54,7 @@ node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
 Arahkan **Webhook URL** pada dashboard Fonnte ke:
 
 ```text
-https://<domain-backend-anda>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
+https://tirta-mandiri.boday.web.id/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
 ```
 
 ---
@@ -72,7 +72,7 @@ https://<domain-backend-anda>/api/whatsapp/webhook?token=<WA_WEBHOOK_SECRET>
    ORDER_NOTIFY_TELEGRAM=true
    ```
 3. Daftarkan webhook Telegram secara langsung dari dashboard Owner (**Menu Bot Telegram**) atau memanggil endpoint terautentikasi:
-   - `POST /api/telegram/set-webhook` dengan body `{"url": "https://<domain-backend-anda>/api/telegram/webhook"}`.
+   - `POST /api/telegram/set-webhook` dengan body `{"url": "https://tirta-mandiri.boday.web.id/api/telegram/webhook"}`.
    - Server akan mendaftarkan `secret_token` ke Telegram (`x-telegram-bot-api-secret-token`).
 
 Keunggulan kanal Telegram saat ini:
