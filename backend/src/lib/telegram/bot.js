@@ -8,6 +8,7 @@ import { respondToMessage } from '../ai/chat.js'
 import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
 import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
+import { getPrimaryWebOrigin } from '../origin.js'
 import { prisma } from '../prisma.js'
 import { getQrisMerchantName, loadQrisAsset } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
@@ -651,7 +652,7 @@ export async function handleTelegramUpdate(update) {
     (order?.paymentMethod === 'NON_TUNAI' ? await getQrisMerchantName() : 'RAFFA NAGOK')
 
   if (order?.orderNumber && (tgConfig.replyMode === 'ai' || !reply.includes(order.orderNumber))) {
-    const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+    const clientOrigin = getPrimaryWebOrigin()
     const trackingUrl = order.accessToken
       ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}`
       : null

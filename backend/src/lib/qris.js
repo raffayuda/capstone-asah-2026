@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { env } from '../config/env.js'
+import { getPrimaryWebOrigin } from './origin.js'
 import { prisma } from './prisma.js'
 
 export const DEFAULT_QRIS_MERCHANT_NAME = 'RAFFA NAGOK'
@@ -94,7 +95,7 @@ export function parseQrisDataUrl(dataUrl) {
 }
 
 export function getPublicQrisImageUrl({ origin = '', version = null } = {}) {
-  const base = (origin || (env.CLIENT_ORIGIN.split(',')[0] || '')).trim().replace(/\/$/, '')
+  const base = (origin || getPrimaryWebOrigin()).trim().replace(/\/$/, '')
   const query = version ? `?v=${version}` : ''
   return `${base}/api/public/qris.png${query}`
 }

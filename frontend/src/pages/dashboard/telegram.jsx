@@ -226,7 +226,7 @@ export function TelegramPage() {
                       id="tg-webhook"
                       value={webhookUrl}
                       onChange={(e) => setWebhookUrl(e.target.value)}
-                      placeholder="https://domain-anda.vercel.app/api/telegram/webhook"
+                      placeholder="https://tirta-mandiri.boday.web.id/api/telegram/webhook"
                     />
                     <Button type="submit" variant="outline" loading={settingWebhook}>
                       <Webhook className="size-4" aria-hidden="true" />

@@ -4,6 +4,7 @@ import { env } from '../../config/env.js'
 import { getQrisMerchantName } from '../qris.js'
 import { formatRupiah } from './knowledge.js'
 import { recordAiInteraction } from './history.js'
+import { buildOpenRouterHeaders } from './openrouter.js'
 import { isAiEnabled } from './settings.js'
 
 const VISION_FALLBACK_MODELS = [
@@ -58,8 +59,7 @@ async function callVisionModel({ prompt, base64DataUrl, maxTokens = 450, timeout
             'Content-Type': 'application/json',
             Accept: 'application/json',
             Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-            ...(env.OPENROUTER_APP_URL?.trim() ? { 'HTTP-Referer': env.OPENROUTER_APP_URL.trim() } : {}),
-            ...(env.OPENROUTER_APP_NAME?.trim() ? { 'X-Title': env.OPENROUTER_APP_NAME.trim() } : {}),
+            ...buildOpenRouterHeaders(),
           },
           timeout: timeoutMs,
         },

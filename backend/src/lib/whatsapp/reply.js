@@ -1,10 +1,10 @@
-import { env } from '../../config/env.js'
 import { formatOpeningHours, formatRupiah } from '../ai/knowledge.js'
+import { getPrimaryWebOrigin } from '../origin.js'
 import { getPublicQrisImageUrl, normalizeQrisMerchantName } from '../qris.js'
 
 function getTrackingUrl(order) {
   if (!order?.orderNumber || !order?.accessToken) return null
-  const base = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+  const base = getPrimaryWebOrigin()
   return `${base}/pesanan/${order.orderNumber}?token=${order.accessToken}`
 }
 

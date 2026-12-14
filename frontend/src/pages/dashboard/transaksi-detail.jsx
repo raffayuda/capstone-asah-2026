@@ -2,13 +2,16 @@ import {
   Ban,
   Download,
   FileImage,
+  Pencil,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { ConfirmDeleteDialog, RecordEditDialog } from '@/components/record-crud-dialogs'
 import { PageHeader } from '@/components/page-header'
 import {
   PaymentMethodBadge,
@@ -76,6 +79,9 @@ export function TransaksiDetail() {
   const [cancelling, setCancelling] = useState(false)
   const [verification, setVerification] = useState(null)
   const [savingVerification, setSavingVerification] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const transaction = useApiResource(
     ({ signal }) => api.get(`${endpoints.transactions}/${id}`, { signal }),
@@ -204,6 +210,22 @@ export function TransaksiDetail() {
             <Button variant="outline" onClick={() => navigate('/dashboard/transaksi')}>
               Kembali
             </Button>
+            {data?.status === 'SELESAI' && (
+              <Button variant="outline" onClick={() => setEditOpen(true)}>
+                <Pencil aria-hidden="true" />
+                Edit Transaksi
+              </Button>
+            )}
+            {data && (
+              <Button
+                variant="outline"
+                className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 aria-hidden="true" />
+                Hapus
+              </Button>
+            )}
             <Button asChild>
               <Link to="/dashboard/transaksi/baru">Transaksi Baru</Link>
             </Button>
@@ -514,6 +536,37 @@ export function TransaksiDetail() {
           </div>
         </div>
       </AsyncBoundary>
+
+      <RecordEditDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        mode="transaction"
+        record={data}
+        onSaved={() => transaction.reload()}
+      />
+
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!deleting) setDeleteOpen(open)
+        }}
+        title={`Hapus transaksi ${data?.transactionNumber || ''}?`}
+        description="Transaksi yang dihapus akan hilang secara permanen beserta rinciannya dan dikeluarkan dari laporan pemasukan."
+        loading={deleting}
+        onConfirm={async () => {
+          setDeleting(true)
+          try {
+            await api.delete(`${endpoints.transactions}/${id}`)
+            toast.success(`Transaksi ${data?.transactionNumber || ''} dihapus.`)
+            setDeleteOpen(false)
+            navigate('/dashboard/transaksi', { replace: true })
+          } catch (error) {
+            toast.error(error?.message || 'Gagal menghapus transaksi.')
+          } finally {
+            setDeleting(false)
+          }
+        }}
+      />
     </div>
   )
 }

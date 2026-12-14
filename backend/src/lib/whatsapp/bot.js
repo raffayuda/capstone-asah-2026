@@ -10,6 +10,7 @@ import { respondToMessage } from '../ai/chat.js'
 import { loadKnowledgeBase, formatRupiah } from '../ai/knowledge.js'
 import { ApiError } from '../errors.js'
 import { analyzeAndAnnotateOrderProof } from '../orders-service.js'
+import { getPrimaryWebOrigin } from '../origin.js'
 import { prisma } from '../prisma.js'
 import { getPublicQrisImageUrl, getQrisMerchantName, loadQrisAsset } from '../qris.js'
 import { resolveStorageDir } from '../storage-path.js'
@@ -825,7 +826,7 @@ export async function handleInboundMessage(payload) {
 
   // Hanya tempelkan nomor nota jika order benar-benar sudah ada dan tercatat lengkap di database
   if (order && order.orderNumber && waConfig.replyMode === 'ai' && isOrderReadyToCreate(order, contactName)) {
-    const clientOrigin = (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+    const clientOrigin = getPrimaryWebOrigin()
     const trackingUrl = order.accessToken ? `${clientOrigin}/pesanan/${order.orderNumber}?token=${order.accessToken}` : null
     let footer = `\n\nPesanan Anda tercatat dengan nomor ${order.orderNumber}.`
     if (order.paymentMethod === 'NON_TUNAI') {

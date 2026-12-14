@@ -3,6 +3,7 @@ import axios from 'axios'
 
 import { env } from '../../config/env.js'
 import { ApiError } from '../errors.js'
+import { getOpenRouterAppUrl } from '../origin.js'
 import { isAiEnabled } from './settings.js'
 
 /**
@@ -15,7 +16,8 @@ import { isAiEnabled } from './settings.js'
 
 export function buildOpenRouterHeaders() {
   const headers = {}
-  if (env.OPENROUTER_APP_URL?.trim()) headers['HTTP-Referer'] = env.OPENROUTER_APP_URL.trim()
+  const appUrl = getOpenRouterAppUrl()
+  if (appUrl) headers['HTTP-Referer'] = appUrl
   if (env.OPENROUTER_APP_NAME?.trim()) headers['X-Title'] = env.OPENROUTER_APP_NAME.trim()
   return headers
 }

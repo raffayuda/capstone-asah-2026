@@ -5,11 +5,13 @@ import {
   Clock3,
   ExternalLink,
   MessageCircle,
+  Pencil,
   Phone,
   ReceiptText,
   Repeat2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UploadCloud,
   Wallet,
   XCircle,
@@ -18,6 +20,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { ConfirmDeleteDialog, RecordEditDialog } from '@/components/record-crud-dialogs'
 import { ErrorState, LoadingState } from '@/components/state-blocks'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -61,6 +64,7 @@ const EVENT_LABEL = {
   PEMBAYARAN_GAGAL: 'Pembayaran gagal',
   PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
+  PESANAN_DIUBAH: 'Detail pesanan diperbarui',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
 }
 
@@ -90,6 +94,9 @@ export function PesananDetail() {
   })
   const [cancelReason, setCancelReason] = useState('')
   const [proofNote, setProofNote] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   async function runStatus(status, message) {
     setBusy('status')
@@ -323,11 +330,26 @@ export function PesananDetail() {
             </Button>
 
             {!locked ? (
-              <Button variant="outline" onClick={() => setCancelOpen(true)}>
-                <XCircle aria-hidden="true" />
-                Batalkan
-              </Button>
+              <>
+                <Button variant="outline" onClick={() => setEditOpen(true)}>
+                  <Pencil aria-hidden="true" />
+                  Edit
+                </Button>
+                <Button variant="outline" onClick={() => setCancelOpen(true)}>
+                  <XCircle aria-hidden="true" />
+                  Batalkan
+                </Button>
+              </>
             ) : null}
+
+            <Button
+              variant="outline"
+              className="text-red-600 hover:bg-red-50 hover:text-red-700"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 aria-hidden="true" />
+              Hapus
+            </Button>
           </div>
         </div>
       </div>
@@ -956,6 +978,37 @@ export function PesananDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <RecordEditDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        mode="order"
+        record={order}
+        onSaved={() => resource.reload()}
+      />
+
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!deleting) setDeleteOpen(open)
+        }}
+        title={`Hapus pesanan ${order?.orderNumber || ''}?`}
+        description="Pesanan beserta rincian dan bukti pembayarannya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan."
+        loading={deleting}
+        onConfirm={async () => {
+          setDeleting(true)
+          try {
+            await api.delete(`${endpoints.orders}/${id}`)
+            toast.success(`Pesanan ${order?.orderNumber || ''} dihapus.`)
+            setDeleteOpen(false)
+            navigate('/dashboard/pesanan', { replace: true })
+          } catch (caught) {
+            toast.error(caught?.message || 'Gagal menghapus pesanan.')
+          } finally {
+            setDeleting(false)
+          }
+        }}
+      />
     </div>
   )
 }

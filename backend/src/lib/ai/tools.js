@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { env } from '../../config/env.js'
 import { createOrder, normalizePhone } from '../orders-service.js'
+import { getPrimaryWebOrigin } from '../origin.js'
 import { prisma } from '../prisma.js'
 import { DEPOT_PROFILE_SELECT, normalizeQrisMerchantName } from '../qris.js'
 import { getWaterQualityOverview } from '../water-quality-service.js'
@@ -275,7 +276,7 @@ export async function executeAgentTool(name, rawArgs, context = {}) {
         status: created.status,
         paymentMethod: created.paymentMethod,
         totalAmount: created.totalAmount,
-        trackingUrl: `${(env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')}/pesanan/${created.orderNumber}?token=${created.accessToken}`,
+        trackingUrl: `${getPrimaryWebOrigin()}/pesanan/${created.orderNumber}?token=${created.accessToken}`,
       }
     }
 

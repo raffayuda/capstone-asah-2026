@@ -1,4 +1,5 @@
 import { env } from '../config/env.js'
+import { getPrimaryWebOrigin } from './origin.js'
 import { prisma } from './prisma.js'
 import { isTelegramEnabledAsync, sendTelegramMessage } from './telegram/client.js'
 import { isWhatsappConfigured, sendWhatsappMessage } from './whatsapp/fonnte.js'
@@ -15,7 +16,7 @@ import { isWhatsappConfigured, sendWhatsappMessage } from './whatsapp/fonnte.js'
  */
 
 function webBaseUrl() {
-  return (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+  return getPrimaryWebOrigin()
 }
 
 function statusLink(order) {

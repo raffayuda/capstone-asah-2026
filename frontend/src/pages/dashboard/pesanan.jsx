@@ -1,7 +1,9 @@
-import { Inbox, RefreshCw, Search } from 'lucide-react'
+import { Eye, Inbox, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 
+import { ConfirmDeleteDialog, RecordEditDialog } from '@/components/record-crud-dialogs'
 import { WhatsappBotBanner } from '@/components/bot-control-card'
 import { PageHeader } from '@/components/page-header'
 import { Pagination } from '@/components/pagination'
@@ -54,6 +56,9 @@ export function Pesanan() {
   const [source, setSource] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
+  const [editingOrder, setEditingOrder] = useState(null)
+  const [deletingOrder, setDeletingOrder] = useState(null)
+  const [deleting, setDeleting] = useState(false)
 
   const orders = useApiResource(
     ({ signal }) =>
@@ -329,16 +334,41 @@ export function Pesanan() {
                       </TableCell>
 
                       <TableCell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            navigate(`/dashboard/pesanan/${order.id}`)
-                          }}
+                        <div
+                          className="inline-flex items-center justify-end gap-1"
+                          onClick={(event) => event.stopPropagation()}
                         >
-                          Buka
-                        </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => navigate(`/dashboard/pesanan/${order.id}`)}
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />
+                            Detail
+                          </Button>
+                          {!order.convertedTransactionId &&
+                            order.status !== 'SELESAI' &&
+                            order.status !== 'DIBATALKAN' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                aria-label={`Edit ${order.orderNumber}`}
+                                onClick={() => setEditingOrder(order)}
+                              >
+                                <Pencil className="size-3.5" aria-hidden="true" />
+                                Edit
+                              </Button>
+                            )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                            aria-label={`Hapus ${order.orderNumber}`}
+                            onClick={() => setDeletingOrder(order)}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -355,6 +385,44 @@ export function Pesanan() {
           </AsyncBoundary>
         </CardContent>
       </Card>
+
+      <RecordEditDialog
+        open={Boolean(editingOrder)}
+        onOpenChange={(open) => {
+          if (!open) setEditingOrder(null)
+        }}
+        mode="order"
+        record={editingOrder}
+        onSaved={() => {
+          orders.reload()
+          summary.reload()
+        }}
+      />
+
+      <ConfirmDeleteDialog
+        open={Boolean(deletingOrder)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeletingOrder(null)
+        }}
+        title={`Hapus pesanan ${deletingOrder?.orderNumber || ''}?`}
+        description="Pesanan beserta rincian dan bukti pembayarannya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan."
+        loading={deleting}
+        onConfirm={async () => {
+          if (!deletingOrder?.id) return
+          setDeleting(true)
+          try {
+            await api.delete(`${endpoints.orders}/${deletingOrder.id}`)
+            toast.success(`Pesanan ${deletingOrder.orderNumber} dihapus.`)
+            setDeletingOrder(null)
+            orders.reload()
+            summary.reload()
+          } catch (error) {
+            toast.error(error?.message || 'Gagal menghapus pesanan.')
+          } finally {
+            setDeleting(false)
+          }
+        }}
+      />
     </div>
   )
 }

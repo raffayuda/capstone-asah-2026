@@ -90,6 +90,7 @@ export const ORDER_EVENT_LABEL = {
   PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
+  PESANAN_DIUBAH: 'Detail pesanan diperbarui',
   ...ORDER_STATUS_LABEL,
 }
 

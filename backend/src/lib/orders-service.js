@@ -99,7 +99,16 @@ export const orderDetailInclude = {
 }
 
 const orderListInclude = {
-  items: { select: { id: true, productNameSnapshot: true, quantity: true, subtotal: true } },
+  items: {
+    select: {
+      id: true,
+      productId: true,
+      productNameSnapshot: true,
+      unitPriceSnapshot: true,
+      quantity: true,
+      subtotal: true,
+    },
+  },
   proof: { select: { verificationStatus: true, note: true } },
   convertedTransaction: { select: { id: true, transactionNumber: true } },
 }
@@ -535,6 +544,173 @@ export async function completeOrder({ orderId, actor, paymentMethod, notes, mark
 
     return { order: withoutAccessToken(updatedOrder), transaction }
   })
+}
+
+export async function updateOrder({ orderId, data, actor }) {
+  const existing = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { items: true },
+  })
+
+  if (!existing) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  if (existing.convertedTransactionId || existing.status === ORDER_STATUS.SELESAI) {
+    throw ApiError.conflict('Pesanan yang sudah menjadi transaksi tidak dapat diubah.')
+  }
+
+  if (existing.status === ORDER_STATUS.DIBATALKAN) {
+    throw ApiError.conflict('Pesanan yang sudah dibatalkan tidak dapat diubah.')
+  }
+
+  const fulfillmentType = data.fulfillmentType ?? existing.fulfillmentType
+  if (!Object.values(FULFILLMENT_TYPE).includes(fulfillmentType)) {
+    throw ApiError.badRequest('Jenis penerimaan pesanan tidak dikenal.')
+  }
+
+  const paymentMethod =
+    data.paymentMethod !== undefined ? data.paymentMethod : existing.paymentMethod
+  if (paymentMethod && !['TUNAI', 'NON_TUNAI'].includes(paymentMethod)) {
+    throw ApiError.badRequest('Metode pembayaran tidak dikenal.')
+  }
+
+  const customerName =
+    data.customerName !== undefined
+      ? cleanText(data.customerName, 120)
+      : existing.customerName
+
+  const phoneProvided = data.customerPhone !== undefined
+  let customerPhone = existing.customerPhone
+  if (phoneProvided) {
+    const rawPhone = cleanText(data.customerPhone, 30)
+    const normalized = rawPhone ? normalizePhone(rawPhone) : ''
+    if (normalized && (normalized.length < 9 || normalized.length > 15)) {
+      throw ApiError.unprocessable('Nomor HP/WhatsApp harus terdiri dari 9 hingga 15 digit.')
+    }
+    customerPhone = normalized
+  }
+
+  const address =
+    fulfillmentType === FULFILLMENT_TYPE.DELIVERY
+      ? (data.address !== undefined ? cleanText(data.address, 300) : existing.address)
+      : null
+  const notes = data.notes !== undefined ? cleanText(data.notes, 1000) : existing.notes
+
+  let preparedItems = null
+  let subtotal = existing.subtotal ?? sumItems(existing.items)
+  if (data.items !== undefined) {
+    preparedItems = await buildTransactionItems(data.items)
+    subtotal = sumItems(preparedItems)
+  }
+
+  let deliveryFee = existing.deliveryFee ?? 0
+  if (fulfillmentType !== FULFILLMENT_TYPE.DELIVERY) {
+    deliveryFee = 0
+  } else if (data.includeDeliveryFee !== undefined) {
+    deliveryFee = data.includeDeliveryFee ? env.ORDER_DELIVERY_FEE : 0
+  } else if (existing.fulfillmentType !== FULFILLMENT_TYPE.DELIVERY) {
+    deliveryFee = env.ORDER_DELIVERY_FEE
+  }
+
+  const totalAmount =
+    subtotal !== null && subtotal !== undefined ? subtotal + deliveryFee : null
+
+  return prisma.$transaction(async (tx) => {
+    let customerId = existing.customerId
+    if (phoneProvided) {
+      if (customerPhone) {
+        const customer = await upsertCustomer(tx, {
+          name: customerName,
+          phone: customerPhone,
+          address,
+        })
+        customerId = customer.id
+      } else {
+        customerId = null
+      }
+    }
+
+    if (preparedItems) {
+      await tx.orderItem.deleteMany({ where: { orderId } })
+      await tx.orderItem.createMany({
+        data: preparedItems.map((item) => ({ ...item, orderId })),
+      })
+    }
+
+    const updated = await tx.order.update({
+      where: { id: orderId },
+      data: {
+        customerId,
+        customerName,
+        customerPhone,
+        fulfillmentType,
+        address,
+        notes,
+        paymentMethod,
+        subtotal,
+        deliveryFee,
+        totalAmount,
+        events: {
+          create: {
+            status: 'PESANAN_DIUBAH',
+            note: 'Detail pesanan diperbarui oleh petugas',
+            actorType: 'STAFF',
+            actorId: actor.user.id,
+          },
+        },
+      },
+      include: orderDetailInclude,
+    })
+
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'ORDER_UPDATED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: {
+          orderNumber: existing.orderNumber,
+          totalAmount,
+          fulfillmentType,
+          paymentMethod,
+        },
+      },
+    })
+
+    return withoutAccessToken(updated)
+  })
+}
+
+export async function deleteOrder({ orderId, actor }) {
+  const existing = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { proof: { select: { storageKey: true } } },
+  })
+
+  if (!existing) throw ApiError.notFound('Pesanan tidak ditemukan.')
+
+  await prisma.$transaction(async (tx) => {
+    await tx.auditLog.create({
+      data: {
+        actorId: actor.user.id,
+        action: 'ORDER_DELETED',
+        entityType: 'Order',
+        entityId: orderId,
+        metadata: {
+          orderNumber: existing.orderNumber,
+          status: existing.status,
+          totalAmount: existing.totalAmount,
+        },
+      },
+    })
+
+    await tx.order.delete({ where: { id: orderId } })
+  })
+
+  if (existing.proof?.storageKey) {
+    await fs.unlink(proofAbsolutePath(existing.proof.storageKey)).catch(() => {})
+  }
+
+  return { id: orderId, deleted: true }
 }
 
 export async function cancelOrder({ orderId, reason, actor }) {

@@ -1,7 +1,9 @@
-import { PlusCircle, Receipt, Search } from 'lucide-react'
+import { Eye, Pencil, PlusCircle, Receipt, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
 
+import { ConfirmDeleteDialog, RecordEditDialog } from '@/components/record-crud-dialogs'
 import { PageHeader } from '@/components/page-header'
 import { Pagination } from '@/components/pagination'
 import {
@@ -50,6 +52,9 @@ export function TransaksiList() {
   const { isOwner } = useAuth()
   const [filters, setFilters] = useState(defaultFilters)
   const [page, setPage] = useState(1)
+  const [editingTx, setEditingTx] = useState(null)
+  const [deletingTx, setDeletingTx] = useState(null)
+  const [deleting, setDeleting] = useState(false)
 
   const cashiers = useApiResource(
     ({ signal }) =>
@@ -269,6 +274,7 @@ export function TransaksiList() {
                 <TableHead>Status</TableHead>
                 <TableHead>Bukti</TableHead>
                 <TableHead className="text-right">Total</TableHead>
+                <TableHead className="text-right">Aksi</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -317,6 +323,36 @@ export function TransaksiList() {
                   <TableCell className="text-right font-semibold text-slate-900">
                     {formatRupiah(transaction.totalAmount)}
                   </TableCell>
+                  <TableCell className="text-right">
+                    <div className="inline-flex items-center justify-end gap-1">
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/dashboard/transaksi/${transaction.id}`}>
+                          <Eye className="size-3.5" aria-hidden="true" />
+                          Detail
+                        </Link>
+                      </Button>
+                      {transaction.status === 'SELESAI' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Edit ${transaction.transactionNumber}`}
+                          onClick={() => setEditingTx(transaction)}
+                        >
+                          <Pencil className="size-3.5" aria-hidden="true" />
+                          Edit
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                        aria-label={`Hapus ${transaction.transactionNumber}`}
+                        onClick={() => setDeletingTx(transaction)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -330,6 +366,40 @@ export function TransaksiList() {
           />
         </AsyncBoundary>
       </Card>
+
+      <RecordEditDialog
+        open={Boolean(editingTx)}
+        onOpenChange={(open) => {
+          if (!open) setEditingTx(null)
+        }}
+        mode="transaction"
+        record={editingTx}
+        onSaved={() => transactions.reload()}
+      />
+
+      <ConfirmDeleteDialog
+        open={Boolean(deletingTx)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeletingTx(null)
+        }}
+        title={`Hapus transaksi ${deletingTx?.transactionNumber || ''}?`}
+        description="Transaksi yang dihapus akan hilang dari daftar dan laporan pemasukan. Tindakan ini tidak dapat dibatalkan."
+        loading={deleting}
+        onConfirm={async () => {
+          if (!deletingTx?.id) return
+          setDeleting(true)
+          try {
+            await api.delete(`${endpoints.transactions}/${deletingTx.id}`)
+            toast.success(`Transaksi ${deletingTx.transactionNumber} dihapus.`)
+            setDeletingTx(null)
+            transactions.reload()
+          } catch (error) {
+            toast.error(error?.message || 'Gagal menghapus transaksi.')
+          } finally {
+            setDeleting(false)
+          }
+        }}
+      />
     </div>
   )
 }

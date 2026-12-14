@@ -1,6 +1,6 @@
-import { env } from '../../config/env.js'
 import { ApiError } from '../errors.js'
 import { ORDER_STATUS, PAYMENT_STATUS } from '../order-status.js'
+import { getPrimaryWebOrigin } from '../origin.js'
 import { prisma } from '../prisma.js'
 import { createQrisPayment, isSumopodConfigured } from './sumopod.js'
 
@@ -14,7 +14,7 @@ import { createQrisPayment, isSumopodConfigured } from './sumopod.js'
  */
 
 function webBaseUrl() {
-  return (env.CLIENT_ORIGIN.split(',')[0] || '').trim().replace(/\/$/, '')
+  return getPrimaryWebOrigin()
 }
 
 function returnUrls(order) {

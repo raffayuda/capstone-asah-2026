@@ -6,6 +6,7 @@ import helmet from 'helmet'
 import { env } from './config/env.js'
 import { authHandler } from './lib/auth-handler.js'
 import { errorHandler, notFoundHandler } from './lib/errors.js'
+import { isAllowedCorsOrigin } from './lib/origin.js'
 import aiRoutes from './modules/ai.routes.js'
 import depotProfileRoutes from './modules/depot-profile.routes.js'
 import faqRoutes from './modules/faq.routes.js'
@@ -26,7 +27,9 @@ export function createApp() {
   app.use(helmet())
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN.split(',').map((value) => value.trim()),
+      origin: (origin, callback) => {
+        callback(null, isAllowedCorsOrigin(origin))
+      },
       credentials: true,
     }),
   )

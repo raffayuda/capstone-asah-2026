@@ -17,12 +17,14 @@ import {
   cancelOrder,
   completeOrder,
   createSubscription,
+  deleteOrder,
   getCustomerDetail,
   getOrderById,
   listCustomers,
   listOrders,
   repeatOrder,
   runSubscription,
+  updateOrder,
   updateOrderStatus,
   verifyOrderProof,
 } from '../lib/orders-service.js'
@@ -49,6 +51,29 @@ const statusSchema = z.object({
   status: z.enum(ORDER_STATUS_VALUES),
   note: z.string().max(300).optional(),
 })
+
+const updateOrderSchema = z
+  .object({
+    customerName: z.string().trim().max(120).nullish(),
+    customerPhone: z.string().trim().max(30).nullish(),
+    fulfillmentType: z.enum(['PICKUP', 'DELIVERY']).optional(),
+    address: z.string().trim().max(300).nullish(),
+    includeDeliveryFee: z.boolean().optional(),
+    paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).nullish(),
+    notes: z.string().trim().max(1000).nullish(),
+    items: z
+      .array(
+        z.object({
+          productId: z.string().min(1),
+          quantity: z.number().int().min(1).max(9999),
+        }),
+      )
+      .min(1, 'Pesanan harus berisi minimal satu item')
+      .optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Tidak ada perubahan yang dikirim.',
+  })
 
 const completeSchema = z.object({
   paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).optional(),
@@ -147,6 +172,34 @@ router.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     res.json({ data: await getOrderById(req.params.id) })
+  }),
+)
+
+router.patch(
+  '/orders/:id',
+  requireAuth,
+  validate(updateOrderSchema),
+  asyncHandler(async (req, res) => {
+    const data = await updateOrder({
+      orderId: req.params.id,
+      data: req.body,
+      actor: req.auth,
+    })
+
+    res.json({ data })
+  }),
+)
+
+router.delete(
+  '/orders/:id',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const data = await deleteOrder({
+      orderId: req.params.id,
+      actor: req.auth,
+    })
+
+    res.json({ data })
   }),
 )
 

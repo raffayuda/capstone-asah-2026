@@ -61,6 +61,29 @@ const cancelSchema = z.object({
   reason: z.string().min(5).max(300),
 })
 
+const updateSchema = z
+  .object({
+    items: z
+      .array(
+        z.object({
+          productId: z.string().min(1),
+          quantity: z.number().int().min(1).max(9999),
+        }),
+      )
+      .min(1, 'Transaksi harus memiliki minimal satu item')
+      .optional(),
+    paymentMethod: z.enum(['TUNAI', 'NON_TUNAI']).optional(),
+    notes: z.string().max(500).nullish(),
+    customerName: z.string().max(120).nullish(),
+    customerPhone: z.string().max(30).nullish(),
+    fulfillmentType: z.enum(['PICKUP', 'DELIVERY']).optional(),
+    address: z.string().max(300).nullish(),
+    includeDeliveryFee: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Tidak ada perubahan yang dikirim.',
+  })
+
 const verificationSchema = z.object({
   verificationStatus: z.enum(['UNVERIFIED', 'VERIFIED', 'REJECTED']),
   note: z.string().max(300).optional(),
@@ -122,14 +145,37 @@ async function loadTransaction(id) {
   return transaction
 }
 
-async function recordManualEntry({ payload, cashierId }) {
-  const customerName = payload.customerName?.trim().slice(0, 120) || null
-  const rawPhone = payload.customerPhone?.trim() || ''
+function parseValidatedPhone(rawValue) {
+  const rawPhone = rawValue?.trim() || ''
   const customerPhone = rawPhone ? normalizePhoneNumber(rawPhone) : null
 
   if (customerPhone && (customerPhone.length < 9 || customerPhone.length > 15)) {
     throw ApiError.unprocessable('Nomor HP/WhatsApp harus terdiri dari 9 hingga 15 digit.')
   }
+
+  return customerPhone
+}
+
+function appendDeliveryFeeItem(baseItems, includeFee) {
+  if (!includeFee || env.ORDER_DELIVERY_FEE <= 0) {
+    return baseItems
+  }
+
+  return [
+    ...baseItems,
+    {
+      productId: null,
+      productNameSnapshot: 'Ongkos kirim',
+      unitPriceSnapshot: env.ORDER_DELIVERY_FEE,
+      quantity: 1,
+      subtotal: env.ORDER_DELIVERY_FEE,
+    },
+  ]
+}
+
+async function recordManualEntry({ payload, cashierId }) {
+  const customerName = payload.customerName?.trim().slice(0, 120) || null
+  const customerPhone = parseValidatedPhone(payload.customerPhone)
 
   const fulfillmentType = payload.fulfillmentType ?? 'PICKUP'
   const address =
@@ -173,19 +219,7 @@ async function recordManualEntry({ payload, cashierId }) {
   }
 
   const catalogItems = await buildTransactionItems(payload.items)
-  const feeItem =
-    applyDeliveryFee && env.ORDER_DELIVERY_FEE > 0
-      ? [
-          {
-            productId: null,
-            productNameSnapshot: 'Ongkos kirim',
-            unitPriceSnapshot: env.ORDER_DELIVERY_FEE,
-            quantity: 1,
-            subtotal: env.ORDER_DELIVERY_FEE,
-          },
-        ]
-      : []
-  const items = [...catalogItems, ...feeItem]
+  const items = appendDeliveryFeeItem(catalogItems, applyDeliveryFee)
   const totalAmount = sumItems(items)
   const now = new Date()
   const transactionNumber = await generateTransactionNumber(jakartaDateKey(now))
@@ -453,6 +487,176 @@ router.get(
     const transaction = await loadTransaction(req.params.id)
     assertCanAccess(transaction, req.auth.user)
     res.json({ data: transaction })
+  }),
+)
+
+router.patch(
+  '/transactions/:id',
+  requireAuth,
+  validate(updateSchema),
+  asyncHandler(async (req, res) => {
+    const existing = await loadTransaction(req.params.id)
+    assertCanAccess(existing, req.auth.user)
+
+    if (existing.status !== 'SELESAI') {
+      throw ApiError.conflict('Transaksi yang sudah dibatalkan tidak dapat diubah.')
+    }
+
+    const fulfillmentType = req.body.fulfillmentType ?? existing.fulfillmentType
+    const customerName =
+      req.body.customerName !== undefined
+        ? req.body.customerName?.trim().slice(0, 120) || null
+        : existing.customerName
+    const phoneProvided = req.body.customerPhone !== undefined
+    const customerPhone = phoneProvided
+      ? parseValidatedPhone(req.body.customerPhone)
+      : existing.customerPhone
+    const address =
+      fulfillmentType === 'DELIVERY'
+        ? (req.body.address !== undefined
+            ? req.body.address?.trim().slice(0, 300) || null
+            : existing.address)
+        : null
+    const paymentMethod = req.body.paymentMethod ?? existing.paymentMethod
+    const notes =
+      req.body.notes !== undefined
+        ? req.body.notes?.trim().slice(0, 500) || null
+        : existing.notes
+
+    const shouldRebuildItems =
+      req.body.items !== undefined ||
+      req.body.fulfillmentType !== undefined ||
+      req.body.includeDeliveryFee !== undefined
+
+    let nextItems = null
+    let totalAmount = existing.totalAmount
+
+    if (shouldRebuildItems) {
+      const baseItems =
+        req.body.items !== undefined
+          ? await buildTransactionItems(req.body.items)
+          : existing.items
+              .filter((item) => item.productId || item.productNameSnapshot !== 'Ongkos kirim')
+              .map((item) => ({
+                productId: item.productId,
+                productNameSnapshot: item.productNameSnapshot,
+                unitPriceSnapshot: item.unitPriceSnapshot,
+                quantity: item.quantity,
+                subtotal: item.subtotal,
+              }))
+
+      const hadFeeBefore = existing.items.some(
+        (item) => !item.productId && item.productNameSnapshot === 'Ongkos kirim',
+      )
+      const shouldIncludeFee =
+        fulfillmentType === 'DELIVERY' &&
+        (req.body.includeDeliveryFee !== undefined
+          ? req.body.includeDeliveryFee
+          : existing.fulfillmentType === 'DELIVERY'
+            ? hadFeeBefore
+            : true)
+
+      nextItems = appendDeliveryFeeItem(baseItems, shouldIncludeFee)
+      totalAmount = sumItems(nextItems)
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      let nextCustomerId = existing.customerId
+      if (phoneProvided) {
+        if (customerPhone) {
+          const customer = await tx.customer.upsert({
+            where: { phone: customerPhone },
+            update: {
+              ...(customerName ? { name: customerName } : {}),
+              ...(address ? { address } : {}),
+            },
+            create: {
+              phone: customerPhone,
+              name: customerName,
+              address,
+            },
+          })
+          nextCustomerId = customer.id
+        } else {
+          nextCustomerId = null
+        }
+      }
+
+      if (nextItems) {
+        await tx.transactionItem.deleteMany({ where: { transactionId: existing.id } })
+      }
+
+      const saved = await tx.transaction.update({
+        where: { id: existing.id },
+        data: {
+          customerId: nextCustomerId,
+          customerName,
+          customerPhone,
+          fulfillmentType,
+          address,
+          paymentMethod,
+          notes,
+          totalAmount,
+          ...(nextItems ? { items: { create: nextItems } } : {}),
+        },
+        include: detailInclude,
+      })
+
+      await tx.auditLog.create({
+        data: {
+          actorId: req.auth.user.id,
+          action: 'TRANSACTION_UPDATED',
+          entityType: 'Transaction',
+          entityId: existing.id,
+          metadata: {
+            transactionNumber: existing.transactionNumber,
+            totalAmount,
+            paymentMethod,
+          },
+        },
+      })
+
+      return saved
+    })
+
+    res.json({ data: updated })
+  }),
+)
+
+router.delete(
+  '/transactions/:id',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const existing = await loadTransaction(req.params.id)
+    assertCanAccess(existing, req.auth.user)
+
+    await prisma.$transaction(async (tx) => {
+      await tx.order.updateMany({
+        where: { convertedTransactionId: existing.id },
+        data: { convertedTransactionId: null },
+      })
+
+      await tx.auditLog.create({
+        data: {
+          actorId: req.auth.user.id,
+          action: 'TRANSACTION_DELETED',
+          entityType: 'Transaction',
+          entityId: existing.id,
+          metadata: {
+            transactionNumber: existing.transactionNumber,
+            totalAmount: existing.totalAmount,
+          },
+        },
+      })
+
+      await tx.transaction.delete({ where: { id: existing.id } })
+    })
+
+    if (existing.proof?.storageKey) {
+      fs.rmSync(proofAbsolutePath(existing.proof.storageKey), { force: true })
+    }
+
+    res.json({ data: { id: existing.id, deleted: true } })
   }),
 )
 

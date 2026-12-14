@@ -2,21 +2,18 @@ import { betterAuth } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 
 import { env } from '../config/env.js'
+import { getAuthBaseUrl, getTrustedOrigins } from './origin.js'
 import { prisma } from './prisma.js'
 
 // Origin frontend yang diizinkan mengirim permintaan autentikasi. Tanpa ini,
 // Better Auth menolak permintaan dari browser dengan error
 // "Invalid origin" karena origin berbeda dari baseURL API.
 // Pisahkan beberapa origin dengan koma pada CLIENT_ORIGIN.
-const trustedOrigins = env.CLIENT_ORIGIN.split(',')
-  .map((value) => value.trim())
-  .filter(Boolean)
-
 export const auth = betterAuth({
   appName: 'Depot Air Minum Tirta Mandiri',
   secret: env.BETTER_AUTH_SECRET,
-  baseURL: env.BETTER_AUTH_URL,
-  trustedOrigins,
+  baseURL: getAuthBaseUrl(),
+  trustedOrigins: getTrustedOrigins(),
   database: prismaAdapter(prisma, { provider: 'postgresql' }),
   emailAndPassword: {
     enabled: true,

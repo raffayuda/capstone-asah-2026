@@ -48,6 +48,7 @@ const EVENT_LABEL = {
   PEMBAYARAN_GAGAL: 'Pembayaran gagal',
   PEMBAYARAN_KEDALUWARSA: 'Tautan pembayaran kedaluwarsa',
   PESANAN_ULANG: 'Pesanan ulang dibuat',
+  PESANAN_DIUBAH: 'Detail pesanan diperbarui',
   LANGGANAN_DIBUAT: 'Langganan dibuat',
 }
 

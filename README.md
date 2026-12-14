@@ -12,7 +12,7 @@ Proyek terdiri dari tiga repositori yang saling terhubung:
 
 | Komponen | Repositori | Deployment Live |
 |---|---|---|
-| **Web Frontend & Backend API** | [`raffayuda/capstone-asah-2026`](https://github.com/raffayuda/capstone-asah-2026) | [`capstone-asah-2026.vercel.app`](https://capstone-asah-2026.vercel.app) |
+| **Web Frontend & Backend API** | [`raffayuda/capstone-asah-2026`](https://github.com/raffayuda/capstone-asah-2026) | [`tirta-mandiri.boday.web.id`](https://tirta-mandiri.boday.web.id) |
 | **Layanan ML & NLP (FastAPI)** | [`raffayuda/capstone-asah-2026-model`](https://github.com/raffayuda/capstone-asah-2026-model) | [`capstone-asah-2026-model.onrender.com/docs`](https://capstone-asah-2026-model.onrender.com/docs) |
 | **Dashboard Data Science (Streamlit)** | [`raffayuda/tirta-mandiri-capstone-streamlit`](https://github.com/raffayuda/tirta-mandiri-capstone-streamlit) | [`tirta-mandiri-capstone-app-...streamlit.app`](https://tirta-mandiri-capstone-app-mhcmxteh7hpcbt6ev7fy6p.streamlit.app) |
 
