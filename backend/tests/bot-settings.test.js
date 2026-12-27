@@ -319,4 +319,64 @@ describe('Kontrol aktif/nonaktif Bot WhatsApp & Telegram', () => {
     assert.equal(resetRes.body.data.source, 'env')
     assert.equal(resetRes.body.data.enabled, true)
   })
+
+  test('Telegram tidak gagal (P2002) saat chatId yang sama memakai nomor HP baru', async () => {
+    const suffix = String(Date.now()).slice(-7)
+    const switchChatId = `${Date.now()}77`
+    const oldPhone = `62811${suffix}1`
+    const newPhone = `62822${suffix}2`
+    let oldCustomer = null
+    let newCustomer = null
+
+    try {
+      oldCustomer = await prisma.customer.create({
+        data: {
+          name: 'Pelanggan Lama TG',
+          phone: oldPhone,
+          telegramChatId: switchChatId,
+        },
+      })
+
+      tgRequests.length = 0
+      await request(app)
+        .post('/api/telegram/webhook')
+        .set('x-telegram-bot-api-secret-token', 'tg_secret_toggle_123')
+        .send({
+          update_id: Number(`${switchChatId.slice(-5)}91`),
+          message: {
+            message_id: 91,
+            chat: { id: Number(switchChatId), type: 'private' },
+            from: { id: Number(switchChatId), first_name: 'Pelanggan Baru TG', is_bot: false },
+            text: `Halo, saya mau pesan\n1. Uji\n2. 1 galon 19L\n3. Diantar ke Jl. Mawar\n4. Tunai\n5. ${newPhone}`,
+          },
+        })
+        .expect(200)
+
+      const inbound = await prisma.telegramMessage.findFirst({
+        where: { chatId: switchChatId, direction: 'IN' },
+      })
+      assert.ok(inbound, 'Pesan Telegram dengan nomor HP baru harus tersimpan (tidak kena P2002)')
+
+      const updatedOld = await prisma.customer.findUnique({ where: { id: oldCustomer.id } })
+      assert.equal(updatedOld.telegramChatId, null, 'telegramChatId lama harus dilepas')
+
+      newCustomer = await prisma.customer.findUnique({ where: { phone: newPhone } })
+      assert.ok(newCustomer, 'Customer baru dengan nomor HP baru harus dibuat')
+      assert.equal(newCustomer.telegramChatId, switchChatId)
+
+      assert.ok(
+        tgRequests.some((item) => item.url.endsWith('/sendMessage')),
+        'Bot Telegram harus tetap mengirim balasan saat nomor HP diganti',
+      )
+    } finally {
+      await prisma.telegramMessage.deleteMany({ where: { chatId: switchChatId } })
+      if (newCustomer?.id) {
+        await prisma.order.deleteMany({ where: { customerId: newCustomer.id } })
+        await prisma.customer.deleteMany({ where: { id: newCustomer.id } })
+      }
+      if (oldCustomer?.id) {
+        await prisma.customer.deleteMany({ where: { id: oldCustomer.id } })
+      }
+    }
+  })
 })

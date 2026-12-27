@@ -85,28 +85,39 @@ async function findCustomerByTelegram({ chatId, phone, contactName, username }) 
 
       const byPhone = await prisma.customer.findUnique({ where: { phone: normalized } })
       if (byPhone) {
-        if (byTelegram && byTelegram.id !== byPhone.id) {
-          await prisma.customer
-            .update({ where: { id: byTelegram.id }, data: { telegramChatId: null } })
-            .catch(() => {})
-        }
-        return prisma.customer.update({
-          where: { id: byPhone.id },
-          data: {
-            telegramChatId: chatId,
-            ...(username ? { telegramUsername: username } : {}),
-            ...(contactName && !byPhone.name ? { name: contactName } : {}),
-          },
+        return prisma.$transaction(async (tx) => {
+          if (byTelegram && byTelegram.id !== byPhone.id) {
+            await tx.customer.update({
+              where: { id: byTelegram.id },
+              data: { telegramChatId: null },
+            })
+          }
+          return tx.customer.update({
+            where: { id: byPhone.id },
+            data: {
+              telegramChatId: chatId,
+              ...(username ? { telegramUsername: username } : {}),
+              ...(contactName && !byPhone.name ? { name: contactName } : {}),
+            },
+          })
         })
       }
 
-      return prisma.customer.create({
-        data: {
-          phone: normalized,
-          name: contactName || null,
-          telegramChatId: chatId,
-          telegramUsername: username || null,
-        },
+      return prisma.$transaction(async (tx) => {
+        if (byTelegram) {
+          await tx.customer.update({
+            where: { id: byTelegram.id },
+            data: { telegramChatId: null },
+          })
+        }
+        return tx.customer.create({
+          data: {
+            phone: normalized,
+            name: contactName || null,
+            telegramChatId: chatId,
+            telegramUsername: username || null,
+          },
+        })
       })
     }
   }
