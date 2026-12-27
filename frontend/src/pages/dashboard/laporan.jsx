@@ -51,19 +51,36 @@ import { api, endpoints } from '@/lib/api'
 import { REPORT_PRESETS } from '@/lib/constants'
 import { formatDate, formatDateTime, formatNumber, formatRupiah, toInputDate } from '@/lib/format'
 
+function shiftDateKey(dateKey, offsetDays) {
+  const [year, month, day] = dateKey.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  date.setUTCDate(date.getUTCDate() + offsetDays)
+  return date.toISOString().slice(0, 10)
+}
+
 function jakartaDate(offsetDays = 0) {
-  const base = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000)
-  return toInputDate(base)
+  const today = toInputDate(new Date())
+  return offsetDays === 0 ? today : shiftDateKey(today, offsetDays)
 }
 
 function firstDayOfMonth() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
+  return `${jakartaDate(0).slice(0, 7)}-01`
+}
+
+function clampAllRange(availableRange) {
+  if (!availableRange?.earliestDate || !availableRange?.latestDate) return null
+  const minAllowedFrom = shiftDateKey(availableRange.latestDate, -365)
+  const from =
+    availableRange.earliestDate < minAllowedFrom
+      ? minAllowedFrom
+      : availableRange.earliestDate
+  return { from, to: availableRange.latestDate }
 }
 
 const presetRanges = {
   today: () => ({ from: jakartaDate(0), to: jakartaDate(0) }),
   '7days': () => ({ from: jakartaDate(-6), to: jakartaDate(0) }),
+  '30days': () => ({ from: jakartaDate(-29), to: jakartaDate(0) }),
   month: () => ({ from: firstDayOfMonth(), to: jakartaDate(0) }),
 }
 
@@ -444,9 +461,9 @@ function AiInsightsView() {
 
 export function Laporan() {
   const [activeTab, setActiveTab] = useState('keuangan')
-  const [preset, setPreset] = useState('7days')
-  const [range, setRange] = useState(presetRanges['7days']())
-  const [applied, setApplied] = useState(presetRanges['7days']())
+  const [preset, setPreset] = useState('month')
+  const [range, setRange] = useState(() => presetRanges.month())
+  const [applied, setApplied] = useState(() => presetRanges.month())
   const [exporting, setExporting] = useState(false)
 
   const report = useApiResource(
@@ -459,7 +476,19 @@ export function Laporan() {
   )
 
   const data = report.data?.data ?? null
+  const availableRange = data?.availableRange ?? null
   const dailyRows = useMemo(() => data?.daily ?? [], [data])
+  const activeDailyRows = useMemo(
+    () =>
+      dailyRows.filter(
+        (row) => (row.completedTransactions ?? 0) > 0 || (row.cancelledTransactions ?? 0) > 0,
+      ),
+    [dailyRows],
+  )
+  const [onlyActiveDays, setOnlyActiveDays] = useState(false)
+  const canFilterActiveDays = dailyRows.length > 7 && activeDailyRows.length > 0
+  const visibleDailyRows =
+    onlyActiveDays && canFilterActiveDays ? activeDailyRows : dailyRows
 
   const totals = useMemo(
     () => ({
@@ -472,8 +501,25 @@ export function Laporan() {
     [dailyRows],
   )
 
+  const isSelectedPeriodEmpty =
+    Boolean(data) && totals.transactions === 0 && totals.cancelled === 0
+
+  function applyQuickRange(nextPreset, nextRange) {
+    setPreset(nextPreset)
+    setRange(nextRange)
+    setApplied(nextRange)
+  }
+
   function handlePresetChange(value) {
     setPreset(value)
+    if (value === 'all') {
+      const next = clampAllRange(availableRange)
+      if (next) {
+        setRange(next)
+        setApplied(next)
+      }
+      return
+    }
     if (presetRanges[value]) {
       const next = presetRanges[value]()
       setRange(next)
@@ -484,6 +530,7 @@ export function Laporan() {
   function applyCustomRange(event) {
     event.preventDefault()
     if (!range.from || !range.to) return
+    setPreset('custom')
     setApplied(range)
   }
 
@@ -532,7 +579,11 @@ export function Laporan() {
                   </SelectTrigger>
                   <SelectContent>
                     {REPORT_PRESETS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
+                      <SelectItem
+                        key={item.value}
+                        value={item.value}
+                        disabled={item.value === 'all' && !availableRange?.latestDate}
+                      >
                         {item.label}
                       </SelectItem>
                     ))}
@@ -595,6 +646,45 @@ export function Laporan() {
             onRetry={report.reload}
             loadingRows={3}
           >
+            {isSelectedPeriodEmpty && availableRange?.latestDate ? (
+              <Alert variant="warning">
+                <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <span>
+                    Tidak ada transaksi pada rentang {formatDate(applied.from)} sampai{' '}
+                    {formatDate(applied.to)}. Data tersedia dari{' '}
+                    <strong>{formatDate(availableRange.earliestDate)}</strong> sampai{' '}
+                    <strong>{formatDate(availableRange.latestDate)}</strong> (
+                    {formatNumber(availableRange.totalTransactions)} transaksi).
+                  </span>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        applyQuickRange('custom', {
+                          from: shiftDateKey(availableRange.latestDate, -6),
+                          to: availableRange.latestDate,
+                        })
+                      }
+                    >
+                      Lihat 7 hari data terakhir
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        const next = clampAllRange(availableRange)
+                        if (next) applyQuickRange('all', next)
+                      }}
+                    >
+                      Lihat semua data
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               <SummaryBox label="Transaksi selesai" value={formatNumber(totals.transactions)} />
               <SummaryBox
@@ -617,18 +707,32 @@ export function Laporan() {
             </div>
 
             <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Wallet className="size-4 text-brand-600" aria-hidden="true" />
-                  Rekap Harian
-                </CardTitle>
-                <CardDescription>
-                  Rentang {formatDate(applied.from)} sampai {formatDate(applied.to)}
-                </CardDescription>
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Wallet className="size-4 text-brand-600" aria-hidden="true" />
+                    Rekap Harian
+                  </CardTitle>
+                  <CardDescription>
+                    Rentang {formatDate(applied.from)} sampai {formatDate(applied.to)}
+                  </CardDescription>
+                </div>
+                {canFilterActiveDays ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={onlyActiveDays ? 'secondary' : 'outline'}
+                    onClick={() => setOnlyActiveDays((current) => !current)}
+                  >
+                    {onlyActiveDays
+                      ? `Menampilkan ${activeDailyRows.length} hari aktif`
+                      : `Hanya hari ada transaksi (${activeDailyRows.length})`}
+                  </Button>
+                ) : null}
               </CardHeader>
 
               <CardContent className="px-0 pb-0">
-                {dailyRows.length === 0 ? (
+                {visibleDailyRows.length === 0 ? (
                   <div className="p-5">
                     <EmptyState
                       title="Tidak ada transaksi pada periode ini"
@@ -648,7 +752,7 @@ export function Laporan() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {dailyRows.map((row) => (
+                      {visibleDailyRows.map((row) => (
                         <TableRow key={row.date}>
                           <TableCell className="font-medium text-slate-900">
                             {formatDate(row.date)}

@@ -33,7 +33,7 @@ function Alert({ className, variant = 'info', children, ...props }) {
   return (
     <div className={cn(alertVariants({ variant }), className)} {...props}>
       <Icon className="mt-0.5 size-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-      <div className="space-y-1">{children}</div>
+      <div className="min-w-0 flex-1 space-y-1">{children}</div>
     </div>
   )
 }

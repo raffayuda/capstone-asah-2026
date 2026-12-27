@@ -68,7 +68,9 @@ export const SUBSCRIPTION_INTERVALS = [
 export const REPORT_PRESETS = [
   { value: 'today', label: 'Hari ini' },
   { value: '7days', label: '7 hari terakhir' },
+  { value: '30days', label: '30 hari terakhir' },
   { value: 'month', label: 'Bulan berjalan' },
+  { value: 'all', label: 'Semua data' },
   { value: 'custom', label: 'Rentang tanggal' },
 ]
 

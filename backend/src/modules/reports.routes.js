@@ -150,6 +150,109 @@ import {
   getDemandForecasting,
 } from '../lib/analytics-service.js'
 
+async function buildRangeReport(user, from, to) {
+  const scope = user.role === 'OWNER' ? {} : { cashierId: user.id }
+  const range = dayRangeToUtc(from)
+  const end = dayRangeToUtc(to).end
+
+  const [transactions, bounds] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        ...scope,
+        transactionAt: { gte: range.start, lt: end },
+      },
+      select: {
+        transactionAt: true,
+        status: true,
+        paymentMethod: true,
+        totalAmount: true,
+        proof: { select: { verificationStatus: true } },
+      },
+      orderBy: { transactionAt: 'asc' },
+    }),
+    prisma.transaction.aggregate({
+      where: scope,
+      _min: { transactionAt: true },
+      _max: { transactionAt: true },
+      _count: { _all: true },
+    }),
+  ])
+
+  const dailyMap = new Map()
+  for (const key of enumerateDateKeys(from, to)) {
+    dailyMap.set(key, {
+      date: key,
+      totalTransactions: 0,
+      completedTransactions: 0,
+      cancelledTransactions: 0,
+      totalAmount: 0,
+      cashTotal: 0,
+      nonCashTotal: 0,
+      unverifiedTotal: 0,
+    })
+  }
+
+  let completedTransactions = 0
+  let cancelledTransactions = 0
+  let totalAmount = 0
+  let cashTotal = 0
+  let nonCashTotal = 0
+  let unverifiedTotal = 0
+
+  for (const tx of transactions) {
+    const row = dailyMap.get(jakartaDateKey(tx.transactionAt))
+    if (!row) continue
+
+    row.totalTransactions += 1
+
+    if (tx.status === 'DIBATALKAN') {
+      row.cancelledTransactions += 1
+      cancelledTransactions += 1
+      continue
+    }
+
+    row.completedTransactions += 1
+    row.totalAmount += tx.totalAmount
+    completedTransactions += 1
+    totalAmount += tx.totalAmount
+
+    if (tx.paymentMethod === 'TUNAI') {
+      row.cashTotal += tx.totalAmount
+      cashTotal += tx.totalAmount
+    } else {
+      row.nonCashTotal += tx.totalAmount
+      nonCashTotal += tx.totalAmount
+      if (tx.proof && tx.proof.verificationStatus !== 'VERIFIED') {
+        row.unverifiedTotal += tx.totalAmount
+        unverifiedTotal += tx.totalAmount
+      }
+    }
+  }
+
+  const availableRange =
+    bounds._count._all > 0 && bounds._min.transactionAt && bounds._max.transactionAt
+      ? {
+          earliestDate: jakartaDateKey(bounds._min.transactionAt),
+          latestDate: jakartaDateKey(bounds._max.transactionAt),
+          totalTransactions: bounds._count._all,
+        }
+      : null
+
+  return {
+    from,
+    to,
+    totalTransactions: completedTransactions + cancelledTransactions,
+    completedTransactions,
+    cancelledTransactions,
+    totalAmount,
+    cashTotal,
+    nonCashTotal,
+    unverifiedTotal,
+    availableRange,
+    daily: [...dailyMap.values()],
+  }
+}
+
 router.get(
   '/reports/range',
   requireAuth,
@@ -157,16 +260,7 @@ router.get(
   validate(rangeSchema, 'query'),
   asyncHandler(async (req, res) => {
     const { from, to } = resolveRange(req.query)
-    const user = req.auth.user
-
-    const summary = await summarize(user, from, to)
-    const daily = []
-
-    for (const key of enumerateDateKeys(from, to)) {
-      daily.push({ date: key, ...(await summarize(user, key, key)) })
-    }
-
-    res.json({ data: { ...summary, daily } })
+    res.json({ data: await buildRangeReport(req.auth.user, from, to) })
   }),
 )
 
