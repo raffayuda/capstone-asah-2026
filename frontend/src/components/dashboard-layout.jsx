@@ -100,7 +100,7 @@ const navGroups = [
 
 const navItemClass = ({ isActive }, collapsed) =>
   cn(
-    'flex items-center gap-3 rounded-[2px] border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors',
+    'flex items-center gap-3 rounded-[2px] border-l-2 px-3 py-2 text-[13px] font-medium transition-colors',
     isActive
       ? 'border-accent bg-accent-soft text-accent-dark'
       : 'border-transparent text-ink-soft hover:bg-mist hover:text-ink',
@@ -138,11 +138,11 @@ export function DashboardLayout() {
     <div className="flex min-h-svh bg-canvas">
       <aside
         className={cn(
-          'hidden shrink-0 flex-col border-r border-line bg-white transition-all lg:sticky lg:top-0 lg:flex lg:h-svh lg:self-start',
+          'hidden border-r border-line bg-white transition-[width] duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:flex-col',
           collapsed ? 'lg:w-[76px]' : 'lg:w-[248px]',
         )}
       >
-        <div className="flex h-[64px] items-center gap-2.5 border-b border-line px-4">
+        <div className="flex h-[64px] shrink-0 items-center gap-2.5 border-b border-line px-4">
           <span className="grid size-8 shrink-0 place-items-center bg-ink text-white">
             <Droplets className="size-4" strokeWidth={1.6} aria-hidden="true" />
           </span>
@@ -158,13 +158,13 @@ export function DashboardLayout() {
           ) : null}
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto p-3">
+        <nav className="sidebar-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
           {navGroups.map((group) => {
             const items = group.items.filter((item) => !item.ownerOnly || isOwner)
             if (items.length === 0) return null
 
             return (
-              <div key={group.label} className="space-y-1">
+              <div key={group.label} className="space-y-0.5">
                 {!collapsed ? (
                   <p className="label-mono px-3 pb-1 text-[8.5px] text-muted">
                     {group.label}
@@ -181,14 +181,14 @@ export function DashboardLayout() {
                     <item.icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                     {!collapsed ? <span className="truncate">{item.label}</span> : null}
                     {!collapsed && item.to === '/dashboard/pesanan' && newOrderCount > 0 ? (
-                      <span className="ml-auto border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
+                      <span className="ml-auto shrink-0 border border-line bg-white px-1.5 font-mono text-[9px] leading-4 text-ink">
                         {newOrderCount}
                       </span>
                     ) : null}
                     {!collapsed &&
                     item.to === '/dashboard/pelanggan' &&
                     dueSubscriptions > 0 ? (
-                      <span className="ml-auto border border-amber-200 bg-amber-50 px-1.5 font-mono text-[9px] leading-4 text-amber-700">
+                      <span className="ml-auto shrink-0 border border-amber-200 bg-amber-50 px-1.5 font-mono text-[9px] leading-4 text-amber-700">
                         {dueSubscriptions}
                       </span>
                     ) : null}
@@ -199,15 +199,17 @@ export function DashboardLayout() {
           })}
         </nav>
 
-        <div className="border-t border-line p-3">
+        <div className="shrink-0 border-t border-line p-2.5">
           <Button
             variant="ghost"
             size="sm"
+            title={collapsed ? 'Perluas menu' : 'Ciutkan menu'}
+            aria-label={collapsed ? 'Perluas menu' : 'Ciutkan menu'}
             className={cn('w-full justify-start', collapsed && 'justify-center px-0')}
             onClick={() => setCollapsed((value) => !value)}
           >
             <ChevronLeft
-              className={cn('transition-transform', !collapsed && 'rotate-180')}
+              className={cn('transition-transform duration-200', collapsed && 'rotate-180')}
               aria-hidden="true"
             />
             {!collapsed ? 'Ciutkan menu' : null}
@@ -215,7 +217,12 @@ export function DashboardLayout() {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 flex-col transition-[padding-left] duration-200',
+          collapsed ? 'lg:pl-[76px]' : 'lg:pl-[248px]',
+        )}
+      >
         <header className="sticky top-0 z-30 flex h-[64px] items-center justify-between gap-4 border-b border-line bg-white px-4 sm:px-6">
           <div className="flex items-center gap-2 lg:hidden">
             <Button
@@ -302,7 +309,7 @@ export function DashboardLayout() {
                     </DialogDescription>
                   </DialogHeader>
 
-                  <nav className="flex flex-1 flex-col gap-1 overflow-y-auto">
+                  <nav className="sidebar-scroll flex flex-1 flex-col gap-0.5 overflow-y-auto pr-1">
                     {mobileItems.map((item) => (
                       <NavLink
                         key={item.to}
